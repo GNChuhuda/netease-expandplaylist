@@ -1,0 +1,178 @@
+const PAGE_SIZE = 500
+const BATCH_SIZE = 100
+
+function validId(value) {
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
+  return Number.isSafeInteger(value) && value > 0
+}
+
+function wait(ms, signal) {
+  signal?.throwIfAborted()
+  if (ms <= 0) return
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel)
+      resolve()
+    }, ms)
+    function cancel() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+function checkSongs(songs) {
+  if (!Array.isArray(songs) || songs.some((song) => !validId(song?.id))) {
+    throw new Error('歌曲数据不完整，请稍后重试。')
+  }
+}
+
+// This phase is read-only. Original tracks always precede the album additions.
+export async function analyze({
+  source,
+  api,
+  onProgress = () => {},
+  signal,
+  delay = 300,
+}) {
+  const tracks = new Map()
+  const albumMap = new Map()
+  let total = source.count
+  let offset = 0
+  let unavailableCount = 0
+  function reading() {
+    onProgress({ stage: 'tracks', done: offset, total, label: source.name })
+  }
+
+  signal?.throwIfAborted()
+  reading()
+  do {
+    if (offset) await wait(delay, signal)
+    signal?.throwIfAborted()
+    const page = await api(
+      'tracks',
+      { id: source.id, offset, limit: PAGE_SIZE },
+      signal,
+    )
+    signal?.throwIfAborted()
+    checkSongs(page?.songs)
+    if (offset && page.total != null && page.total !== total) {
+      throw new Error('原歌单的曲目数量已变化，请重新分析。')
+    }
+    total = page.total ?? total
+    // An unavailable track can occupy a position without returning song details.
+    const next = page.nextOffset ?? offset + page.songs.length
+    if (
+      !Number.isSafeInteger(next) ||
+      next < offset + page.songs.length ||
+      (next === offset && offset < total)
+    ) {
+      throw new Error('未能读取完整歌单，请刷新歌单后重试。')
+    }
+    unavailableCount += next - offset - page.songs.length
+    for (const song of page.songs) tracks.set(Number(song.id), song)
+    offset = next
+    reading()
+  } while (offset < total)
+
+  const originalCount = tracks.size
+  if (!originalCount) throw new Error('这个歌单没有可用歌曲，请换一个歌单。')
+  let missingCount = 0
+  for (const song of tracks.values()) {
+    if (!validId(song.albumId)) {
+      missingCount++
+      continue
+    }
+    const id = Number(song.albumId)
+    if (!albumMap.has(id)) {
+      albumMap.set(id, {
+        id,
+        name: song.album,
+        cover: song.cover,
+        artist: song.artist,
+      })
+    }
+  }
+
+  const albums = [...albumMap.values()]
+  let unavailableAlbums = 0
+  for (const [i, album] of albums.entries()) {
+    const progress = {
+      stage: 'albums',
+      total: albums.length,
+      label: album.name,
+    }
+    onProgress({ ...progress, done: i })
+    if (i) await wait(delay, signal)
+    signal?.throwIfAborted()
+    let response
+    try {
+      response = await api('album', { id: album.id }, signal)
+    } catch (error) {
+      if (error.status !== 404) throw error
+      response = { songs: [] }
+    }
+    signal?.throwIfAborted()
+    checkSongs(response?.songs)
+    if (!response.songs.length) unavailableAlbums++
+    for (const song of response.songs) {
+      const id = Number(song.id)
+      if (!tracks.has(id)) tracks.set(id, song)
+    }
+    onProgress({ ...progress, done: i + 1 })
+  }
+  signal?.throwIfAborted()
+  return {
+    songs: [...tracks.values()],
+    albums,
+    originalCount,
+    addedCount: tracks.size - originalCount,
+    missingCount,
+    unavailableCount,
+    unavailableAlbums,
+  }
+}
+
+// Only called after confirmation. Never retry a write automatically.
+export async function publish({
+  result,
+  name,
+  privacy = 10,
+  api,
+  onProgress = () => {},
+  delay = 500,
+}) {
+  checkSongs(result?.songs)
+  if (!result.songs.length) throw new Error('没有可以添加的歌曲。')
+  if (!name?.trim()) throw new Error('请填写新歌单名称。')
+  if (![0, 10].includes(privacy)) throw new Error('请选择歌单可见范围。')
+  const ids = result.songs.map((song) => Number(song.id))
+  const total = ids.length
+  onProgress({ stage: 'create', done: 0, total })
+  const created = await api('create', { name: name.trim(), privacy })
+  if (!validId(created?.id)) {
+    throw new Error('未收到新歌单 ID，请先在网易云音乐中检查是否已创建。')
+  }
+  const id = Number(created.id)
+  let written = 0
+  try {
+    onProgress({ stage: 'add', done: written, total, id })
+    while (written < total) {
+      if (written) await wait(delay)
+      const batch = ids.slice(written, written + BATCH_SIZE)
+      await api('add', { id, ids: batch })
+      written += batch.length
+      onProgress({ stage: 'add', done: written, total, id })
+    }
+  } catch (cause) {
+    const error = new Error(cause?.message || '写入歌曲失败，请检查新歌单。', {
+      cause,
+    })
+    error.status = cause?.status
+    error.newPlaylistId = id
+    error.written = written
+    throw error
+  }
+  return id
+}

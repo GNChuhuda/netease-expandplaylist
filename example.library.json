@@ -1,0 +1,33 @@
+{
+  "playlists": [{ "id": 101, "name": "海风来信", "songIds": [11, 21] }],
+  "tracks": [
+    {
+      "id": 11,
+      "name": "白色帆船",
+      "artist": "岛屿电台",
+      "albumId": 1,
+      "album": "橘色海岸"
+    },
+    {
+      "id": 12,
+      "name": "海边剧场",
+      "artist": "岛屿电台",
+      "albumId": 1,
+      "album": "橘色海岸"
+    },
+    {
+      "id": 21,
+      "name": "城市漫游",
+      "artist": "夜猫俱乐部",
+      "albumId": 2,
+      "album": "城市倒影"
+    },
+    {
+      "id": 22,
+      "name": "霓虹站台",
+      "artist": "夜猫俱乐部",
+      "albumId": 2,
+      "album": "城市倒影"
+    }
+  ]
+}
