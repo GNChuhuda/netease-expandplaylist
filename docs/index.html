@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#fc493f" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; object-src 'none'; form-action 'none'"
+    />
+    <title>拾音 · 网易云歌单扩展器</title>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="studio.css" />
+    <script type="module" src="studio.mjs"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap bar">
+        <a class="brand" href="#expand" aria-label="拾音首页"
+          ><img src="logo.svg" alt="" width="40" height="40" />拾音</a
+        >
+        <nav>
+          <a href="#expand" id="homeNav" aria-current="page"
+            ><i data-icon="albums"></i>歌单扩展</a
+          >
+          <a href="#history" id="historyNav"
+            ><i data-icon="history"></i>扩展记录</a
+          >
+        </nav>
+        <div class="account">
+          <button class="help" id="help" aria-label="使用帮助">
+            <i data-icon="help"></i><span>使用帮助</span>
+          </button>
+          <span class="divide"></span>
+          <button class="primary login" id="login" disabled>
+            <i data-icon="qr"></i>扫码登录
+          </button>
+          <button class="profile" id="profile" hidden></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="expandPage">
+        <div class="hero">
+          <div class="hero-art"></div>
+          <div class="headline">
+            <h1>
+              从单曲到<span
+                >整张专辑<svg viewBox="0 0 180 13" aria-hidden="true">
+                  <path d="M3 10Q78 -2 176 6Q181 7 176 8Q101 5 5 13Z" /></svg
+              ></span>
+            </h1>
+            <p>
+              自动补全每首歌所在的专辑，<span>去重后生成新的网易云歌单。</span>
+            </p>
+          </div>
+        </div>
+        <div class="workspace">
+          <section class="library" aria-labelledby="choose">
+            <div class="section-title">
+              <h2 id="choose">选择歌单</h2>
+              <span class="badge" id="demo" hidden>示例模式</span>
+              <button
+                class="icon-btn"
+                title="重新加载歌单"
+                id="refresh"
+                hidden
+                aria-label="重新加载歌单"
+              >
+                <i data-icon="refresh"></i>
+              </button>
+              <div class="tools">
+                <label class="search"
+                  ><i data-icon="search"></i
+                  ><input
+                    id="search"
+                    type="search"
+                    autocomplete="off"
+                    placeholder="搜索歌单"
+                    aria-label="搜索歌单"
+                /></label>
+                <div class="layout-toggle" role="group" aria-label="显示方式">
+                  <button
+                    id="grid"
+                    aria-label="网格视图"
+                    title="网格视图"
+                    aria-pressed="true"
+                  >
+                    <i data-icon="grid"></i>
+                  </button>
+                  <button
+                    id="list"
+                    aria-label="列表视图"
+                    title="列表视图"
+                    aria-pressed="false"
+                  >
+                    <i data-icon="list"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="tabs" id="filters" role="group" aria-label="筛选歌单">
+              <button data-filter="all" aria-pressed="true">全部</button>
+              <button data-filter="owned" aria-pressed="false">我创建的</button>
+              <button data-filter="saved" aria-pressed="false">我收藏的</button>
+            </div>
+            <div id="playlists" class="playlists" aria-label="可选歌单"></div>
+          </section>
+          <aside id="settings" class="panel" aria-labelledby="setup">
+            <h2 id="setup"><i data-icon="sliders"></i>扩展设置</h2>
+            <div class="selected" id="selected"></div>
+            <form id="settingsForm">
+              <div class="field">
+                <label for="name">新歌单名称</label>
+                <div class="name-box">
+                  <input
+                    type="text"
+                    id="name"
+                    autocomplete="off"
+                    maxlength="40"
+                    placeholder="输入新歌单名称"
+                    required
+                  /><span id="count"></span>
+                </div>
+              </div>
+              <fieldset class="field" id="visibility">
+                <legend>可见范围</legend>
+                <div class="privacy">
+                  <label
+                    ><input
+                      type="radio"
+                      name="privacy"
+                      value="10"
+                      checked
+                    /><span><i data-icon="lock"></i>仅自己可见</span></label
+                  >
+                  <label
+                    ><input type="radio" name="privacy" value="0" /><span
+                      ><i data-icon="globe"></i>公开</span
+                    ></label
+                  >
+                </div>
+              </fieldset>
+              <fieldset class="field" id="exportType" hidden>
+                <legend>导出格式</legend>
+                <div class="privacy">
+                  <label
+                    ><input
+                      type="radio"
+                      name="format"
+                      value="json"
+                      checked
+                    /><span>JSON 曲库</span></label
+                  >
+                  <label
+                    ><input type="radio" name="format" value="txt" /><span
+                      >TXT 歌曲 ID</span
+                    ></label
+                  >
+                </div>
+              </fieldset>
+              <button id="preview" type="submit" class="primary big" disabled>
+                <i data-icon="sparkles"></i>预览扩展结果
+              </button>
+            </form>
+            <p class="fineprint">
+              <i data-icon="shield"></i>只创建新歌单，不会修改原歌单
+            </p>
+          </aside>
+        </div>
+        <button class="mobile-action primary" id="toSettings" hidden>
+          <i data-icon="sliders"></i>扩展设置<i data-icon="arrow"></i>
+        </button>
+      </section>
+      <section id="historyPage" hidden>
+        <div class="history-title">
+          <h1>扩展记录</h1>
+          <button id="clear" class="subtle">
+            <i data-icon="trash"></i>清空记录
+          </button>
+        </div>
+        <div class="panel" id="records"></div>
+      </section>
+    </main>
+    <dialog id="modal" aria-labelledby="modalTitle">
+      <header>
+        <h2 id="modalTitle"></h2>
+        <button class="icon-btn" id="close" aria-label="关闭">
+          <i data-icon="x"></i>
+        </button>
+      </header>
+      <div id="content"></div>
+      <div id="actions" class="actions"></div>
+    </dialog>
+    <div role="status" class="toast" id="toast" hidden></div>
+    <noscript>请在浏览器开启 JavaScript 后使用拾音。</noscript>
+  </body>
+</html>
