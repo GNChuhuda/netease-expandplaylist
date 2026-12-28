@@ -1,21 +1,38 @@
 import { icon } from './icons.mjs'
 import { API_ORIGIN } from './endpoint.mjs'
+import { throwIfAborted } from './expand.mjs'
 
 export const $ = (id) => document.getElementById(id)
 // The only permitted API endpoint is set at release time. Reject URL paths,
 // ports, credentials, query strings and non-Worker hosts before any request.
 const workerHost = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/
 const methods = new Set(['qr', 'check', 'session', 'logout', 'playlists', 'tracks', 'album', 'create', 'add'])
+
+export function newTabId() {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = crypto.getRandomValues(new Uint8Array(16))
+      bytes[6] = (bytes[6] & 0x0f) | 0x40
+      bytes[8] = (bytes[8] & 0x3f) | 0x80
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+      return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16),
+        hex.slice(16, 20), hex.slice(20)].join('-')
+    }
+  }
+  throw new Error('浏览器不支持安全随机数，请使用新版浏览器打开此页。')
+}
+
 // Only the encrypted envelope is returned by the Worker. Keep it and the
 // matching random tab identifier in this module, never in browser storage.
 let accountId
-let tab = crypto.randomUUID()
+let tab
 let envelope = ''
 let sequence = 0
 let applied = 0
 export function setApiAccount(user) {
   if (!user) {
-    tab = crypto.randomUUID()
+    tab = undefined
     envelope = ''
   }
   accountId = user?.id
@@ -64,11 +81,39 @@ document.addEventListener(
   true,
 )
 
+// Probe only the Worker. Never send, read back into or renew the current
+// login session, even if this finishes after the user has retried.
+export async function probeConnection(signal) {
+  if (window.self !== window.top || !workerHost.test(API_ORIGIN)) return 'config'
+  try {
+    const response = await fetch(API_ORIGIN + '/api/session', {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-Studio-Tab': newTabId() },
+      body: '{}',
+      signal,
+    })
+    if (response.status === 429) return 'limited'
+    if (response.status === 403) return 'config'
+    if (!response.ok) return 'service'
+    return (await response.json())?.user === null ? 'ok' : 'service'
+  } catch {
+    return 'network'
+  }
+}
+
 export async function api(method, data = {}, signal) {
   if (window.self !== window.top || !methods.has(method))
     throw new Error('请在浏览器中单独打开拾音。')
   if (typeof API_ORIGIN !== 'string' || !workerHost.test(API_ORIGIN))
     throw new Error('扫码服务尚未配置，可以先使用离线版。')
+  // Allocate on first request so missing secure randomness can be reported
+  // in the login panel instead of aborting module evaluation.
+  if (!tab) tab = newTabId()
   const requestTab = tab
   const requestId = ++sequence
   const session = envelope
@@ -76,7 +121,18 @@ export async function api(method, data = {}, signal) {
     envelope = ''
     applied = requestId
   }
-  let response, value
+  let response, value, timer
+  let requestSignal = signal
+  if (!requestSignal) {
+    const timeout = method === 'logout' ? 8000 : 35000
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      requestSignal = AbortSignal.timeout(timeout)
+    } else {
+      const controller = new AbortController()
+      requestSignal = controller.signal
+      timer = setTimeout(() => controller.abort(), timeout)
+    }
+  }
   try {
     response = await fetch(API_ORIGIN + '/api/' + method, {
       method: 'POST',
@@ -93,7 +149,7 @@ export async function api(method, data = {}, signal) {
         ...(accountId ? { 'X-Studio-User': String(accountId) } : {}),
       },
       body: JSON.stringify(data),
-      signal: signal || AbortSignal.timeout(method === 'logout' ? 8000 : 35000),
+      signal: requestSignal,
     })
     value = (response.headers.get('content-type') || '').includes(
       'application/json',
@@ -102,9 +158,13 @@ export async function api(method, data = {}, signal) {
       : null
   } catch (error) {
     if (signal?.aborted) throw error
-    throw new Error('无法连接拾音，请检查网络后重试。')
+    const failure = new Error('无法连接拾音，请检查网络后重试。')
+    if (!response || requestSignal.aborted) failure.kind = 'network'
+    throw failure
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
-  signal?.throwIfAborted()
+  throwIfAborted(requestSignal)
   if (method !== 'logout' && (requestTab !== tab || requestId < applied))
     throw new DOMException('会话已结束', 'AbortError')
   const incoming = response.headers.get('X-Studio-Session')

@@ -54,7 +54,8 @@ export async function openPicker(options) {
     }
   }
   const result = cache.result
-  const selection = (cache.selection ??= createSelection(result))
+  if (!cache.selection) cache.selection = createSelection(result)
+  const selection = cache.selection
   $('pickInfo').textContent = '「' + source.name + '」 · ' + result.originalCount +
     ' 首原曲 · ' + result.addedCount + ' 首新增'
   const notes = []
