@@ -1,12 +1,8 @@
 import { analyze, publish } from './expand.mjs'
-import { demoApi } from './demo.mjs'
-import { saveLibrary } from './pages.mjs'
 import { icon } from './icons.mjs'
 import {
   $,
   api,
-  local,
-  download,
   escape,
   cover,
   dialog,
@@ -27,7 +23,7 @@ function progressDialog(writing) {
       <div id="step" role="status"></div>
       <p class="muted">${
         writing
-          ? '请保持此页面及本地服务开启，避免写入中断。'
+          ? '请保持当前页面开启，避免写入中断。'
           : '仅在读取歌曲和专辑信息，可以随时取消。'
       }</p>
     </div>`,
@@ -100,27 +96,19 @@ function showTracks(result) {
 }
 
 export async function preview(options) {
-  const { source, name, privacy, demo, login, expired, cache } = options
+  const { source, name, privacy, expired, cache } = options
   if (!cache.result) {
     const signal = progressDialog(false)
     try {
       cache.result = await analyze({
         source,
-        api: options.library?.api || (demo ? demoApi : api),
+        api,
         onProgress: progress,
         signal,
-        delay: options.library ? 0 : demo ? 38 : 300,
       })
     } catch (error) {
       if (signal.aborted) return
-      if (error.status === 401) {
-        expired()
-        return dialog(
-          '需要重新登录',
-          '<p>登录已失效，重新扫码后再选择歌单。</p>',
-          [['返回'], ['扫码登录', login, 'primary']],
-        )
-      }
+      if (error.status === 401 || error.status === 409) return expired(error)
       return dialog(
         '分析未完成',
         `<p>${escape(error.message)}</p><p class="muted">尚未创建新歌单。</p>`,
@@ -141,39 +129,23 @@ export async function preview(options) {
   const record = {
     name,
     privacy,
+    custom: options.custom,
     sourcePlaylistId: source.id,
     cover: source.cover,
     songIds: songs.map((s) => Number(s.id)),
     totalSongs: songs.length,
     newPlaylistId: null,
   }
-  const format = options.format
-  function exportFile() {
-    if (format === 'txt') {
-      const safe = name.replace(/[\\/:*?"<>|]/g, '_')
-      download(
-        record.songIds.join('\n'),
-        safe + '.txt',
-        'text/plain;charset=utf-8',
-      )
-    } else {
-      saveLibrary(source, result, name)
-    }
-  }
-  const action = !local
-    ? [icon('download') + '导出 ' + format.toUpperCase(), exportFile, 'primary']
-    : demo
-    ? [icon('qr') + '扫码登录', login, 'primary']
-    : ['确认创建', () => write(options, result, record), 'primary']
+  const action = ['确认创建', () => write(options, result, record), 'primary']
   dialog(
-    '扩展预览',
+    options.custom ? '自选歌单预览' : '扩展预览',
     `
     <div class="summary">
       ${cover(source.cover, 140)}
       <div class="caption"><strong>${escape(
         name,
       )}</strong><span class="muted">${
-      !local ? '浏览器内处理' : privacy === 10 ? '仅自己可见' : '公开'
+      privacy === 10 ? '仅自己可见' : '公开'
     } · 来自「${escape(source.name)}」</span></div>
     </div>
     <div class="numbers">
@@ -182,19 +154,8 @@ export async function preview(options) {
     }</b>关联专辑</div>
       <div><b>+${addedCount}</b>新增歌曲</div><div><b>${
       songs.length
-    }</b>扩展后</div>
+    }</b>${options.custom ? '已选歌曲' : '扩展后'}</div>
     </div>
-    ${
-      !local
-        ? '<p class="notice">' +
-          (options.library
-            ? '仅依据导入曲库内的专辑信息进行扩展。'
-            : '当前使用示例数据。可通过「导入曲库」处理自己的歌单。') +
-          '</p>'
-        : demo
-        ? '<p class="notice">示例模式仅供体验。扫码登录后可扩展自己的网易云歌单。</p>'
-        : ''
-    }
     ${
       unavailableCount
         ? `<p class="notice">${unavailableCount} 首原曲无法读取，已跳过。</p>`
@@ -211,7 +172,7 @@ export async function preview(options) {
         : ''
     }
     ${
-      !addedCount
+      !addedCount && !options.custom
         ? '<p class="notice">没有找到新歌曲，扩展后仅包含原曲。</p>'
         : ''
     }
@@ -221,13 +182,7 @@ export async function preview(options) {
       }>仅看新增</button>
     </div>
     <ul id="tracks"></ul><button class="subtle" id="more"></button>`,
-    [
-      ['返回设置'],
-      ...(!local || demo
-        ? []
-        : [['导出曲库', () => saveLibrary(source, result, name), 'subtle']]),
-      action,
-    ],
+    [[options.custom ? '继续选歌' : '返回设置'], action],
     { wide: true },
   )
   showTracks(result)
@@ -235,14 +190,14 @@ export async function preview(options) {
 
 async function write(options, result, record) {
   const { name, privacy, expired, save } = options
-  progressDialog(true)
+  const signal = progressDialog(true)
   let failure
   try {
     record.newPlaylistId = await publish({
       result,
       name,
       privacy,
-      api,
+      api: (method, body) => api(method, body, signal),
       onProgress: progress,
     })
     record.written = record.totalSongs
@@ -251,9 +206,11 @@ async function write(options, result, record) {
     record.newPlaylistId = error.newPlaylistId || null
     record.written = error.written || 0
   }
+  if (signal.aborted) return
+  if (failure?.status === 401 || failure?.status === 409)
+    return expired(failure, true)
   record.time = Date.now()
-  const saved = record.newPlaylistId ? save(record) : false
-  if (failure?.status === 401) expired()
+  if (record.newPlaylistId) save(record)
   const status = !failure
     ? '歌单已创建'
     : record.newPlaylistId
@@ -277,11 +234,6 @@ async function write(options, result, record) {
       ${icon(failure ? 'alert' : 'check')}
       <p>${detail}</p>
       ${playlistLink(record.newPlaylistId)}
-      ${
-        record.newPlaylistId && !saved
-          ? '<p class="notice">未能保存本地记录，请立即下载备份。</p>'
-          : ''
-      }
       <p class="muted">${
         failure ? '下载计划写入的全部歌曲 ID' : '下载歌曲 ID 备份'
       }</p>

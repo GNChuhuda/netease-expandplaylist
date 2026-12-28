@@ -1,14 +1,12 @@
 import { icon } from './icons.mjs'
-import { samples } from './demo.mjs'
-import { configurePages, openLocal } from './pages.mjs'
 import {
   $,
   escape,
   api,
-  local,
   setApiAccount,
   cover,
   closeDialog,
+  discardDialog,
   dialog,
   toast,
   empty,
@@ -17,23 +15,35 @@ import {
   bindBackup,
 } from './ui.mjs'
 import { preview } from './preview.mjs'
+import { openPicker } from './picker.mjs'
 
 document
   .querySelectorAll('[data-icon]')
   .forEach((el) => (el.outerHTML = icon(el.dataset.icon)))
 
 let user = null
-let library = null
+let records = []
+let idleTimer
+let deadline = 0
 let playlists = []
 let selected, request, previewCache
 let filter = 'all'
 let loading = true
 let loadError = ''
+let pendingLogin
+let firstVisit = true
+let sessionEnd = 0
+let mode = 'full'
+let pickerRequest
+let chosen = false
 
 function page() {
-  const history = local && location.hash === '#history'
+  const history = !!user && location.hash === '#history'
   $('historyPage').hidden = !history
-  $('expandPage').hidden = history
+  $('expandPage').hidden = !user || history
+  $('welcome').hidden = !!user
+  $('navigation').hidden = !user
+  $('sessionBadge').hidden = !!user
   for (const link of [$('homeNav'), $('historyNav')]) {
     if (link.id === (history ? 'historyNav' : 'homeNav'))
       link.setAttribute('aria-current', 'page')
@@ -88,25 +98,35 @@ function renderPlaylists() {
       <span class="caption"><strong title="${escape(p.name)}">${escape(
         p.name,
       )}</strong>
-        <span class="muted">${p.private ? icon('lock') : ''}${p.count} 首</span>
+        <span class="muted">${p.private ? icon('lock') : ''}${escape(
+        p.count,
+      )} 首</span>
       </span>
     </button>`,
     )
     .join('')
   list.onclick = (e) => {
     const button = e.target.closest('[data-index]')
-    if (!button || button.getAttribute('aria-pressed') === 'true') return
-    select(matches[button.dataset.index])
+    if (!button) return
+    const item = matches[button.dataset.index]
+    chosen = true
+    if (selected?.id !== item.id) select(item)
     list
       .querySelector('[aria-pressed="true"]')
       ?.setAttribute('aria-pressed', 'false')
     button.setAttribute('aria-pressed', 'true')
+    if (mode === 'custom') showPicker()
   }
 }
 function countName() {
   const name = $('name')
   $('count').textContent = name.value.length + '/40'
   name.setCustomValidity(name.value.trim() ? '' : '请填写新歌单名称')
+}
+function suggestedName(item) {
+  if (!item) return ''
+  const suffix = mode === 'custom' ? ' · 自选版' : ' · 扩展版'
+  return item.name.slice(0, 40 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
 }
 function select(item) {
   selected = item
@@ -118,17 +138,78 @@ function select(item) {
     <div class="caption"><strong title="${escape(item.name)}">${escape(
         item.name,
       )}</strong>
-    <span class="muted">${item.count} 首歌曲</span></div>`
+    <span class="muted">${escape(item.count)} 首歌曲</span></div>`
     : '<span class="muted">请选择一个歌单</span>'
-  const suffix = ' · 扩展版'
   $('name').disabled = !item
-  $('name').value = item
-    ? item.name.slice(0, 40 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') +
-      suffix
-    : ''
+  $('name').value = suggestedName(item)
   countName()
-  $('preview').disabled = !item?.count
-  $('toSettings').hidden = !item
+  updatePreview()
+}
+
+function updatePreview() {
+  const custom = mode === 'custom'
+  const count = previewCache?.selection?.size || 0
+  const picking = custom && !$('picker').hidden
+  $('preview').disabled = loading || !selected?.count || (custom && (!picking || !count))
+  $('previewLabel').textContent = custom ? '预览已选歌曲' : '预览扩展结果'
+  $('toSettings').hidden = !selected || (custom && (!picking || !count))
+  $('mobileLabel').textContent = custom ? '已选 ' + count + ' 首 · 扩展设置' : '扩展设置'
+  $('pickSummary').hidden = !custom
+  $('pickSummary').textContent = !custom ? '' : !picking
+    ? '请选择要扩展的歌单。'
+    : !count ? '请勾选想加入新歌单的歌曲。' : '将加入新歌单 · ' + count + ' 首'
+}
+function showLibrary(scroll = false) {
+  pickerRequest?.abort()
+  pickerRequest = null
+  $('picker').replaceChildren()
+  $('picker').hidden = true
+  $('library').hidden = false
+  updatePreview()
+  if (scroll) $('modeBar').scrollIntoView({ block: 'start' })
+}
+function showPicker() {
+  if (!selected || loading || !user) return
+  pickerRequest?.abort()
+  pickerRequest = new AbortController()
+  $('library').hidden = true
+  $('picker').hidden = false
+  updatePreview()
+  openPicker({
+    source: selected,
+    cache: previewCache,
+    expired,
+    signal: pickerRequest.signal,
+    change: () => showLibrary(true),
+    changed: updatePreview,
+  })
+  $('modeBar').scrollIntoView({ block: 'start' })
+}
+function switchMode(next) {
+  const rename = $('name').value === suggestedName(selected)
+  mode = next
+  for (const button of $('modes').children)
+    button.setAttribute('aria-pressed', button.dataset.mode === mode)
+  $('modeHint').textContent = mode === 'custom'
+    ? '选择歌单后自动展开曲目，只加入勾选的歌曲。'
+    : '保留原曲，自动补全专辑并去重。'
+  if (rename) {
+    $('name').value = suggestedName(selected)
+    countName()
+  }
+  showLibrary()
+  if (mode === 'custom' && chosen && selected) showPicker()
+  else if (mode === 'custom' && !chosen) {
+    select(null)
+    renderPlaylists()
+  } else if (mode === 'full' && !selected && playlists.length) {
+    select(playlists.find((p) => p.count) || playlists[0])
+    renderPlaylists()
+  }
+}
+$('modes').onclick = (event) => {
+  const next = event.target.closest('button')?.dataset.mode
+  if (next && next !== mode) switchMode(next)
 }
 
 $('search').oninput = renderPlaylists
@@ -152,30 +233,29 @@ new IntersectionObserver(([entry]) => {
 }).observe($('settings'))
 
 async function loadLibrary() {
+  if (!user) return
   request?.abort()
   const controller = new AbortController()
   request = controller
   loadError = ''
-  if (!user) {
-    playlists = library?.playlists || samples
-  } else {
-    loading = true
-    $('refresh').disabled = true
-    renderPlaylists()
-    try {
-      const response = await api('playlists', {}, controller.signal)
-      if (controller.signal.aborted) return
-      playlists = response.playlists
-    } catch (error) {
-      if (controller.signal.aborted) return
-      if (error.status === 401) return expired()
-      loadError = error.message
-      playlists = []
-    }
+  loading = true
+  chosen = false
+  showLibrary()
+  $('refresh').disabled = true
+  renderPlaylists()
+  try {
+    const response = await api('playlists', {}, controller.signal)
+    if (controller.signal.aborted) return
+    playlists = response.playlists
+  } catch (error) {
+    if (controller.signal.aborted) return
+    if (error.status === 401 || error.status === 409) return expired(error)
+    loadError = error.message
+    playlists = []
   }
   loading = false
   $('refresh').disabled = false
-  select(
+  select(mode === 'custom' ? null :
     playlists.find((p) => p.id === selected?.id) ||
       playlists.find((p) => p.count) ||
       playlists[0],
@@ -184,11 +264,19 @@ async function loadLibrary() {
 }
 
 function setAccount(account) {
+  request?.abort()
+  discardDialog()
+  clearTimeout(idleTimer)
+  records = []
+  playlists = []
+  $('playlists').onclick = null
+  $('playlists').replaceChildren()
+  $('records').replaceChildren()
+  $('search').value = ''
+  $('toast').hidden = true
   user = account
   setApiAccount(user)
-  $('login').hidden = !!user
   $('profile').hidden = !user
-  $('demo').hidden = !!user
   $('refresh').hidden = !user
   $('profile').innerHTML = user
     ? `${cover(user.avatar, 80)}<span>${escape(user.name)}</span>${icon(
@@ -196,58 +284,142 @@ function setAccount(account) {
       )}`
     : ''
   $('settingsForm').reset()
+  chosen = false
   select(null)
-  loadLibrary()
+  switchMode('full')
+  if (user) {
+    sessionEnd = Date.now() + 2 * 60 * 60 * 1000
+    restartIdleTimer()
+    loadLibrary()
+  } else {
+    resetQr('请刷新二维码，重新扫码登录', 'qr')
+  }
+  if (location.hash === '#history') history.replaceState(null, '', '#expand')
   page()
 }
-function expired() {
+
+function expired(error, writing = false) {
   setAccount(null)
-  toast('登录已失效，请重新扫码')
+  const reason =
+    error.status === 409
+      ? '登录会话已切换，请在新标签页继续操作。'
+      : '登录已失效，请重新扫码。'
+  if (writing) {
+    dialog(
+      '写入中断',
+      `<p>${reason}请先在网易云音乐中检查新歌单，避免重复创建。</p>`,
+      [['知道了']],
+    )
+  } else toast(reason)
+}
+
+// Only actual API activity extends the idle deadline. A hidden tab's timers
+// may be throttled, so also check the deadline when it becomes visible.
+function restartIdleTimer() {
+  clearTimeout(idleTimer)
+  deadline = Math.min(sessionEnd, Date.now() + 15 * 60 * 1000)
+  idleTimer = setTimeout(checkExpiry, deadline - Date.now())
+}
+function checkExpiry() {
+  if (user && Date.now() >= deadline) logout('会话已超时，请重新扫码。')
+}
+document.addEventListener('session-request', restartIdleTimer)
+document.addEventListener('visibilitychange', checkExpiry)
+window.addEventListener('focus', checkExpiry)
+window.addEventListener('pagehide', () => {
+  firstVisit = false
+  if (user) logout()
+  else {
+    discardDialog()
+    if (pendingLogin) api('logout').catch(() => {})
+    resetQr('请刷新二维码，重新扫码登录', 'qr')
+  }
+})
+
+async function logout(message) {
+  if (!user) return
+  // Start the request with this session's tab identifier. Immediately discard
+  // all page data even if disconnected or navigating away.
+  const end = api('logout')
+  setAccount(null)
+  $('login').disabled = true
+  try {
+    await end
+    if (message) toast(message)
+  } catch {
+    toast('已清除本页数据。未确认云端退出，请在网易云检查登录设备。')
+  } finally {
+    $('login').disabled = false
+  }
+}
+
+function resetQr(message, symbol = 'alert') {
+  pendingLogin?.abort()
+  pendingLogin = null
+  if (message && !user) setApiAccount(null)
+  $('qrImage').innerHTML = icon(symbol)
+  $('qrState').textContent = message
+  $('login').disabled = false
 }
 
 async function login() {
-  if (!local) return openLocal()
-  const signal = dialog(
-    '扫码登录网易云音乐',
-    `
-    <div class="qr"><div class="qr-image" id="qrImage"><span class="spinner"></span></div>
-    <strong id="qrState" role="status">正在获取二维码…</strong>
-    <p class="muted">在网易云音乐 App 中打开「扫一扫」</p>
-    <button id="renew" class="subtle">${icon(
-      'refresh',
-    )} 刷新二维码</button></div>`,
-  )
-  $('renew').onclick = login
-  function failed(message) {
-    $('qrState').textContent = message
-    $('qrImage').innerHTML = icon('alert')
+  if (user || document.hidden) return
+  firstVisit = false
+  // A previous QR response can arrive late. Start with a fresh tab identifier.
+  if (pendingLogin) api('logout').catch(() => {})
+  pendingLogin?.abort()
+  setApiAccount(null)
+  const flow = new AbortController()
+  pendingLogin = flow
+  const { signal } = flow
+  $('login').disabled = true
+  $('qrState').textContent = '正在获取二维码…'
+  $('qrImage').innerHTML = '<span class="spinner"></span>'
+  async function requestQr(method) {
+    const timer = setTimeout(() => {
+      if (!signal.aborted) resetQr('请求超时，请刷新二维码重试')
+    }, 20000)
+    try {
+      return await api(method, {}, signal)
+    } finally {
+      clearTimeout(timer)
+    }
   }
   try {
-    const { image } = await api('qr', {}, signal)
+    const { image } = await requestQr('qr')
     if (signal.aborted) return
+    if (!/^data:image\/(png|svg\+xml)[;,]/.test(image))
+      return resetQr('二维码加载失败，请刷新')
     const img = new Image()
     img.alt = '网易云音乐登录二维码'
+    img.onerror = () => {
+      if (!signal.aborted) resetQr('无法显示二维码，请刷新')
+    }
     img.src = image
     $('qrImage').replaceChildren(img)
     $('qrState').textContent = '请扫码登录'
+    $('login').disabled = false
     while (!signal.aborted) {
-      await new Promise((resolve) => setTimeout(resolve, 2200))
+      await new Promise((resolve) => setTimeout(resolve, 2500))
       if (signal.aborted) return
-      const status = await api('check', {}, signal)
+      if (document.hidden) continue
+      const status = await requestQr('check')
       if (signal.aborted) return
-      if (status.code === 800) return failed('二维码已过期，请刷新')
-      if (status.code === 802)
+      if (status.code === 800) return resetQr('二维码已过期，请刷新')
+      if (status.code === 802) {
+        $('qrImage').innerHTML = icon('check')
         $('qrState').textContent = '扫码成功，请在手机上确认'
+      }
       if (status.code === 803 && status.user) {
-        closeDialog()
-        location.hash = '#expand'
+        resetQr('', 'qr')
         setAccount(status.user)
         toast('已登录网易云音乐')
         return
       }
     }
   } catch (error) {
-    if (!signal.aborted) failed(error.message)
+    if (signal.aborted) return
+    resetQr(error.message || '登录失败，请刷新二维码重试')
   }
 }
 $('refresh').onclick = loadLibrary
@@ -257,39 +429,24 @@ $('profile').onclick = () =>
     '当前账号',
     `<p>已登录网易云音乐账号 <b>${escape(
       user.name,
-    )}</b>。退出后将返回示例模式，浏览器内的扩展记录会保留。</p>`,
-    [
-      ['取消'],
-      [
-        '退出登录',
-        async () => {
-          try {
-            await api('logout')
-            closeDialog()
-            setAccount(null)
-          } catch (error) {
-            dialog('退出失败', `<p>${escape(error.message)}</p>`, [['关闭']])
-          }
-        },
-        'primary',
-      ],
-    ],
+    )}</b>。退出拾音会清空当前页面的歌单和扩展记录，已创建的歌单会保留在网易云音乐中。</p>
+    <p class="muted">如需撤销网易云端的登录，请在网易云音乐 App 中检查登录设备。</p>`,
+    [['取消'], ['退出登录', () => logout('已退出拾音'), 'primary']],
   )
 
 $('settingsForm').onsubmit = (event) => {
   event.preventDefault()
-  if (!selected?.count || loading) return
+  if (!user || !selected?.count || loading || $('preview').disabled) return
+  const custom = mode === 'custom'
+  if (custom && (!previewCache.selection?.size || $('picker').hidden)) return
   preview({
     source: selected,
     name: $('name').value.trim(),
     privacy: Number(new FormData(event.target).get('privacy')),
-    demo: !user,
-    library,
-    format: new FormData(event.target).get('format'),
-    login,
     expired,
     save: saveRecord,
-    cache: previewCache,
+    custom,
+    cache: custom ? { result: previewCache.selection.selectedResult() } : previewCache,
   })
 }
 
@@ -299,35 +456,21 @@ $('help').onclick = () =>
     `
   <div class="tips">
     <h3>1　登录并选择歌单</h3>
-    <p>点击「扫码登录」，用网易云音乐 App 扫码并确认。登录后可以选择自己创建或收藏的歌单。未登录时只能预览示例数据。</p>
-    <h3>2　预览完整专辑</h3>
-    <p>填写新歌单名称并选择可见范围。预览会逐张读取专辑，保留能读取的原曲，按歌曲 ID 去掉重复曲目。大歌单可能需要几分钟，可以随时取消分析。</p>
+    <p>用网易云音乐 App 扫描本页二维码并确认。只扫描自己打开的页面上的码，请勿分享二维码或截图。登录后可以选择自己创建或收藏的歌单。请在同一个标签页中完成操作。</p>
+    <h3>2　选择扩展模式</h3>
+    <p>「全部扩展」会保留可读取的原曲，补全专辑并去重。「自选歌曲」会在选定歌单后自动列出原曲和新增歌曲。可以搜索歌名、歌手或专辑，勾选想加入的歌曲。「全选结果」包含当前筛选条件下的所有分页。</p>
+    <p>设置新歌单名称和可见范围后，点击预览核对曲目。大歌单可能需要几分钟，可以随时取消分析。</p>
     <h3>3　确认创建</h3>
-    <p>确认后才会在网易云音乐新建歌单，分批加入歌曲。请保持页面和启动窗口开启。完成后可以下载歌曲 ID 清单。</p>
-    <p>登录凭证由本机服务临时保管。最近 20 次扩展记录按账号保存在此浏览器，可在「扩展记录」中清空。</p>
+    <p>点击「确认创建」后才会在网易云音乐新建歌单，分批加入歌曲。写入时请勿刷新或关闭页面。完成后可下载歌曲 ID 清单。</p>
+    <h3>会话与隐私</h3>
+    <p>拾音是非官方工具。云端会临时处理网易云登录凭证，权限可能超出歌单操作范围。连续 15 分钟未发起请求后，工具会话过期，最长保留 2 小时。扩展记录仅在当前页面保留。退出拾音、刷新或关闭页面后，记录将清空。请妥善保管下载的备份。</p>
+    <p>点击头像可退出拾音。如需撤销网易云端的登录，请在网易云音乐 App 中检查登录设备。</p>
   </div>`,
     [['知道了', null, 'primary']],
   )
 
-function storageKey() {
-  return 'shiyin.history.' + user.id
-}
-function historyItems() {
-  try {
-    const records = JSON.parse(localStorage.getItem(storageKey()) || '[]')
-    return records.filter(
-      (item) =>
-        item &&
-        Array.isArray(item.songIds) &&
-        Number.isInteger(item.totalSongs) &&
-        Number.isInteger(item.written),
-    )
-  } catch {
-    return []
-  }
-}
 function saveRecord(record) {
-  const records = [record, ...historyItems()].slice(0, 20)
+  records = [record, ...records].slice(0, 20)
   if (record.newPlaylistId) {
     playlists.unshift({
       id: record.newPlaylistId,
@@ -339,26 +482,12 @@ function saveRecord(record) {
     })
     renderPlaylists()
   }
-  try {
-    localStorage.setItem(storageKey(), JSON.stringify(records))
-  } catch {
-    return false
-  } finally {
-    if (!$('historyPage').hidden) showHistory()
-  }
-  return true
+  if (!$('historyPage').hidden) showHistory()
 }
 function showHistory() {
   const list = $('records')
   $('clear').hidden = true
-  if (!user) {
-    list.replaceChildren(
-      empty('登录后查看这个浏览器里的扩展记录', 'history', '扫码登录', login),
-    )
-    return
-  }
-  const items = historyItems()
-  if (!items.length) {
+  if (!records.length) {
     list.replaceChildren(
       empty('还没有扩展记录', 'history', '去选择歌单', () => {
         location.hash = '#expand'
@@ -368,8 +497,8 @@ function showHistory() {
   }
   $('clear').hidden = false
   list.innerHTML =
-    '<p class="muted">仅保留当前账号在此浏览器中最近 20 次的扩展记录。</p>'
-  for (const record of items) {
+    '<p class="muted">仅显示本次会话中最近 20 条记录。退出、刷新或关闭页面后清空。</p>'
+  for (const record of records) {
     const row = document.createElement('article')
     row.className = 'history-item'
     row.innerHTML = `${cover(
@@ -395,13 +524,13 @@ function showHistory() {
 $('clear').onclick = () =>
   dialog(
     '清空扩展记录',
-    '<p>清空当前账号在此浏览器中的所有记录和备份？网易云音乐里的歌单将保留。</p>',
+    '<p>清空本次会话的扩展记录？网易云音乐里的歌单和已下载的备份会保留。</p>',
     [
       ['取消'],
       [
         '清空',
         () => {
-          localStorage.removeItem(storageKey())
+          records = []
           closeDialog()
           showHistory()
         },
@@ -410,23 +539,9 @@ $('clear').onclick = () =>
     ],
   )
 
-$('login').disabled = true
-try {
-  if (local) {
-    const { user: current } = await api('session')
-    setAccount(current)
-  } else {
-    setAccount(null)
-    configurePages((data) => {
-      library = data
-      select(null)
-      loadLibrary()
-      window.scrollTo(0, 0)
-    })
-  }
-} catch (error) {
-  setAccount(null)
-  toast(error.message)
-} finally {
-  $('login').disabled = false
+page()
+function startWhenVisible() {
+  if (firstVisit && !document.hidden) login()
 }
+document.addEventListener('visibilitychange', startWhenVisible)
+startWhenVisible()

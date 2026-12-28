@@ -1,19 +1,23 @@
 import { icon } from './icons.mjs'
+import { API_ORIGIN } from './endpoint.mjs'
 
-export const local =
-  ['127.0.0.1', 'localhost'].includes(location.hostname) &&
-  ['/', '/index.html'].includes(location.pathname)
-
-// Pages never contacts an API, including localhost, or fetches remote cover art.
-if (!local) {
-  const policy = document.createElement('meta')
-  policy.httpEquiv = 'Content-Security-Policy'
-  policy.content = "connect-src 'none'; img-src 'self' data:"
-  document.head.append(policy)
-}
 export const $ = (id) => document.getElementById(id)
+// The only permitted API endpoint is set at release time. Reject URL paths,
+// ports, credentials, query strings and non-Worker hosts before any request.
+const workerHost = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/
+const methods = new Set(['qr', 'check', 'session', 'logout', 'playlists', 'tracks', 'album', 'create', 'add'])
+// Only the encrypted envelope is returned by the Worker. Keep it and the
+// matching random tab identifier in this module, never in browser storage.
 let accountId
+let tab = crypto.randomUUID()
+let envelope = ''
+let sequence = 0
+let applied = 0
 export function setApiAccount(user) {
+  if (!user) {
+    tab = crypto.randomUUID()
+    envelope = ''
+  }
   accountId = user?.id
 }
 export const escape = (text) =>
@@ -26,22 +30,30 @@ export const escape = (text) =>
   )
 
 export function cover(value, size = 400) {
-  if (Number.isInteger(value) && value >= 0 && value < 12) {
-    const x = ((value % 4) * 100) / 3
-    const y = Math.floor(value / 4) * 50
-    return `<span class="art sample" style="background-position:${x}% ${y}%" aria-hidden="true"></span>`
+  let src = ''
+  let url
+  if (typeof value === 'string' && value) {
+    try {
+      url = new URL(value)
+    } catch {
+      // Invalid artwork falls back to the local disc icon.
+    }
   }
-  const src =
-    local && /^https:\/\//i.test(value)
-      ? escape(value) +
-        (value.includes('?') ? '&amp;' : '?') +
-        'param=' +
-        size +
-        'y' +
-        size
-      : ''
+  if (
+    url?.protocol === 'https:' &&
+    url.hostname.endsWith('.music.126.net') &&
+    !url.username &&
+    !url.password &&
+    !url.port
+  ) {
+    url.search = '?param=' + size + 'y' + size
+    url.hash = ''
+    src = escape(url.href)
+  }
   return `<span class="art" aria-hidden="true">${icon('disc')}${
-    src ? `<img loading="lazy" src="${src}" alt="">` : ''
+    src
+      ? `<img loading="lazy" src="${src}" referrerpolicy="no-referrer" alt="">`
+      : ''
   }</span>`
 }
 document.addEventListener(
@@ -53,28 +65,72 @@ document.addEventListener(
 )
 
 export async function api(method, data = {}, signal) {
-  if (!local) throw new Error('请在本机版使用网易云账号')
+  if (window.self !== window.top || !methods.has(method))
+    throw new Error('请在浏览器中单独打开拾音。')
+  if (typeof API_ORIGIN !== 'string' || !workerHost.test(API_ORIGIN))
+    throw new Error('扫码服务尚未配置，可以先使用离线版。')
+  const requestTab = tab
+  const requestId = ++sequence
+  const session = envelope
+  if (method === 'logout') {
+    envelope = ''
+    applied = requestId
+  }
   let response, value
   try {
-    response = await fetch('/api/' + method, {
+    response = await fetch(API_ORIGIN + '/api/' + method, {
       method: 'POST',
+      cache: 'no-store',
+      credentials: 'omit',
+      mode: 'cors',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      keepalive: method === 'logout',
       headers: {
         'Content-Type': 'application/json',
+        'X-Studio-Tab': requestTab,
+        ...(session ? { 'X-Studio-Session': session } : {}),
         ...(accountId ? { 'X-Studio-User': String(accountId) } : {}),
       },
       body: JSON.stringify(data),
-      signal,
+      signal: signal || AbortSignal.timeout(method === 'logout' ? 8000 : 35000),
     })
-    value = await response.json()
+    value = (response.headers.get('content-type') || '').includes(
+      'application/json',
+    )
+      ? await response.json()
+      : null
   } catch (error) {
     if (signal?.aborted) throw error
-    throw new Error('无法连接本地服务，请确认启动窗口仍然打开。')
+    throw new Error('无法连接拾音，请检查网络后重试。')
   }
-  if (!response.ok) {
-    const error = new Error(value.message || '请求未完成，请稍后重试。')
+  signal?.throwIfAborted()
+  if (method !== 'logout' && (requestTab !== tab || requestId < applied))
+    throw new DOMException('会话已结束', 'AbortError')
+  const incoming = response.headers.get('X-Studio-Session')
+  if (method !== 'logout' && requestTab === tab) {
+    if (incoming === 'clear' || [401, 409].includes(response.status)) {
+      envelope = ''
+      applied = requestId
+    } else if (response.ok && value) {
+      if (incoming) {
+        envelope = incoming
+        applied = requestId
+      } else if (method === 'qr' || method === 'create' ||
+        (method === 'check' && value.code === 803)) {
+        throw new Error(method === 'create'
+          ? '未能确认写入会话，请先在网易云音乐中检查新歌单，避免重复创建。'
+          : '无法建立登录会话，请刷新二维码重试。')
+      }
+    }
+  }
+  if (!response.ok || !value) {
+    const error = new Error(value?.message || '请求未完成，请刷新页面后重试。')
     error.status = response.status
     throw error
   }
+  if (accountId && method !== 'logout')
+    document.dispatchEvent(new Event('session-request'))
   return value
 }
 
@@ -83,8 +139,13 @@ let controller
 let locked = false
 export function closeDialog() {
   if (locked) return
+  discardDialog()
+}
+export function discardDialog() {
+  locked = false
   controller?.abort()
   modal.close()
+  $('modalTitle').textContent = ''
   $('content').replaceChildren()
   $('actions').replaceChildren()
 }
