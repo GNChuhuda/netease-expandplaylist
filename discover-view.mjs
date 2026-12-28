@@ -1,5 +1,6 @@
 import { assessDiscovery, createDiscovery, discover } from './discovery.mjs'
 import { splitAlbums } from './evaluation.mjs'
+import { createFilterState } from './filter-state.mjs'
 import { icon } from './icons.mjs'
 import { $, api, cover, dialog, empty, escape, toast } from './ui.mjs'
 
@@ -65,7 +66,7 @@ function offerEvaluation(state, source, expired) {
   }
   dialog('评估推荐', `
     <p>按专辑暂时留出 ${heldOut.length} 首歌，用其余有专辑信息的曲目重新查询候选，看看能找回多少首。</p>
-    <p>比较均衡模式和简单排序的前 30 首结果。会额外查询网易云曲目信息，不会改动歌单或上传评分。</p>`,
+    <p>比较均衡模式和简单排序的前 30 首结果。评估不使用账号过滤或勾选结果，会另行查询公开曲目信息，不会改动歌单或上传评分。</p>`,
     [['取消'], ['开始评估', start, 'primary']])
 }
 
@@ -125,9 +126,21 @@ export async function openDiscovery(options) {
       <div class="rec-line rec-range"><span>熟悉口味</span><span>探索新歌手</span></div>
       <div class="rec-checks">
         <label><input type="checkbox" id="excludeAlbums" />跳过原专辑</label>
-        <label><input type="checkbox" id="onlyNewArtists" />只看陌生歌手</label>
+        <label><input type="checkbox" id="onlyNewArtists" />只看原歌单外的歌手</label>
       </div>
-      <p class="rec-note">原曲始终排除。调整偏好或换一批时会保留已选歌曲。</p>
+      <p class="rec-note">推荐不含原曲。换批或调整探索程度时会保留勾选。</p>
+      <fieldset class="rec-filters" id="recFilters">
+        <legend>${icon('shield')}按我的账号排除</legend>
+        <p class="rec-note" id="recScope">勾选才通过拾音云端向网易云查询对应记录。听过的歌曲和歌手共用最近播放与听歌排行，无法覆盖全部历史。</p>
+        <div class="rec-options" aria-describedby="recScope">
+          <label><input type="checkbox" autocomplete="off" data-exclude="heard">听过的歌</label>
+          <label><input type="checkbox" autocomplete="off" data-exclude="artists">听过的歌手</label>
+          <label><input type="checkbox" autocomplete="off" data-exclude="likes">已红心的歌</label>
+          <label><input type="checkbox" autocomplete="off" data-exclude="albums">已收藏的专辑</label>
+        </div>
+        <p class="rec-note">仅过滤推荐，命中的已选推荐会取消勾选。离开当前推荐列表时清空过滤记录。</p>
+        <div id="recCoverage" role="status"></div>
+      </fieldset>
     </div>
     <div class="rec-line rec-tools">
       <div class="tabs" id="recTabs" role="group" aria-label="推荐列表">
@@ -189,7 +202,7 @@ export async function openDiscovery(options) {
           <span class="muted">${escape(song.artist || '未知歌手')} · ${escape(song.album || '未知专辑')}</span>
           <span class="rec-reason">${escape(song.reason)}</span>
         </span>
-        ${song.newArtist ? '<span class="badge">新歌手</span>' : ''}
+        ${song.newArtist ? '<span class="badge">歌单外歌手</span>' : ''}
       </label></li>`).join('')
     if (!rows.length) {
       const li = document.createElement('li')
@@ -206,6 +219,68 @@ export async function openDiscovery(options) {
     state.refresh(reset)
     render()
   }
+  // Account data lives only for the current view. The regular recommendation
+  // path and evaluation never request it, even after a previous opt-in.
+  const filters = createFilterState()
+  const controls = [...$('recFilters').querySelectorAll('[data-exclude]')]
+  const labels = { heard: '听过的歌', artists: '听过的歌手', likes: '红心歌曲', albums: '收藏专辑' }
+  const status = $('recCoverage')
+  function updateControls(note = '') {
+    const counts = []
+    let partial = false
+    for (const control of controls) {
+      const key = control.dataset.exclude
+      control.checked = filters.active(key)
+      control.disabled = state.filtering
+      const coverage = filters.coverage(key)
+      if (coverage) {
+        counts.push(labels[key] + ' ' + coverage.count)
+        partial ||= coverage.partial
+      }
+    }
+    $('evaluate').disabled = state.filtering
+    status.textContent = [
+      counts.length ? '已查到 ' + counts.join(' · ') + '。' : '',
+      partial ? '部分记录未返回，只能排除已查到的内容。' : '',
+      note,
+    ].join('')
+    changed()
+  }
+  signal.addEventListener('abort', () => {
+    const applied = controls.some(el => filters.active(el.dataset.exclude))
+    filters.clear()
+    state.filtering = false
+    if (applied) state.setExclusions(undefined)
+  }, { once: true })
+  for (const control of controls) {
+    control.onchange = async () => {
+      if (signal.aborted || state.filtering) return
+      const key = control.dataset.exclude
+      const requested = control.checked
+      state.filtering = true
+      updateControls('正在更新' + labels[key] + '…')
+      let note = ''
+      try {
+        await filters.change(key, requested, { api, signal })
+        if (signal.aborted) return
+        const removed = state.setExclusions(filters.exclusions())
+        if (removed) note = '已取消勾选 ' + removed + ' 首不符合条件的推荐。'
+        selectedOnly = false
+        render()
+      } catch (error) {
+        if (signal.aborted) return
+        if (error.status === 401 || error.status === 409) return expired(error)
+        note = labels[key] + '过滤未更改。' +
+          (error.status === 429 ? '操作频繁，请稍后再试。' : '未能读取有效记录，请稍后重试。')
+      } finally {
+        if (!signal.aborted) {
+          state.filtering = false
+          updateControls(note)
+        }
+      }
+    }
+  }
+  updateControls()
   list.onchange = e => {
     const song = shown()[Number(e.target.dataset.row)]
     if (!song) return

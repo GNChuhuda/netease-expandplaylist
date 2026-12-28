@@ -58,6 +58,42 @@
   gap: 8px 22px;
   margin: 15px 0 7px;
 }
+.rec-filters {
+  margin-top: 16px;
+  min-width: 0;
+}
+.rec-filters legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  font-size: 15px;
+  padding: 15px 0 6px;
+  font-weight: 650;
+}
+.rec-filters legend .icon {
+  width: 17px;
+  color: var(--active);
+}
+.rec-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 4px 10px;
+  margin: 10px 0 6px;
+}
+.rec-options label {
+  min-height: 34px;
+  cursor: pointer;
+}
+#recCoverage:not(:empty) {
+  background: #fff4eb;
+  color: #904729;
+  margin-top: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  border-radius: 9px;
+}
 .rec-checks label, .rec-include {
   min-height: 30px;
   cursor: pointer;
@@ -141,6 +177,9 @@
   #pickList.rec-list .badge { padding: 0; }
 }
 @media (max-width: 400px) {
+  #pickList.rec-list .badge { display: none; }
+  .rec-options { grid-template-columns: 1fr 1fr; gap: 4px; }
+  .rec-options label { font-size: 13px; gap: 5px; }
   #modes .icon, #recTotal { display: none; }
   #recBulk, .rec-line { flex-wrap: wrap; }
   #recLimit { padding: 4px; }
