@@ -1,8 +1,12 @@
 # 拾音 · 网易云歌单扩展器
 
-[打开扫码版](https://gnchuhuda.github.io/netease-expandplaylist/) · [使用离线版](https://gnchuhuda.github.io/netease-expandplaylist/offline/) · [下载本机版 ZIP](https://github.com/GNChuhuda/netease-expandplaylist/archive/refs/heads/main.zip)
+**[打开拾音网页版](https://gnchuhuda.github.io/netease-expandplaylist/) · [阅读使用手册](USER_GUIDE.md) · [查看图解手册 PDF](guide/shiyin-guide.pdf)**
+
+[离线曲库版](https://gnchuhuda.github.io/netease-expandplaylist/offline/) · [下载本机版 ZIP](https://github.com/GNChuhuda/netease-expandplaylist/archive/refs/heads/main.zip)
 
 选一张歌单，收录原曲所属专辑里的其他歌曲，按歌曲 ID 去重。先预览新增歌曲和曲目总数，再决定是否创建新歌单。原歌单保持不变。
+
+第一次使用，可以从[扫码登录](USER_GUIDE.md#扫码登录)开始。想保留原曲、只加几首新歌，请看[自选歌曲示例](USER_GUIDE.md#怎样保留原曲并只加两首新歌)。如果写入中断，请先看[创建与备份](USER_GUIDE.md#创建与备份)，避免重复创建。
 
 ## 网页扫码版
 
