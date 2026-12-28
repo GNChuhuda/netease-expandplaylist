@@ -82,6 +82,10 @@ async function request(uri, data, { cookie = {}, crypto: protocol }) {
     redirect: 'error',
     signal: AbortSignal.timeout(12000),
   })
+  // A rate-limiting response can be HTML. Preserve its status instead of
+  // reporting a JSON parse failure as a network error.
+  if (response.status === 429 || response.status === 509)
+    return { status: response.status, cookie: [], body: { code: 429 } }
   return {
     status: response.status,
     cookie: setCookies(response.headers),

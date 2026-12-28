@@ -6,8 +6,8 @@ const site = 'https://gnchuhuda.github.io/netease-expandplaylist/'
 const star = '<svg class="guide-star" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z" stroke-linejoin="round"/></svg>'
 const external = 'target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"'
 const repoLink = `href="${repository}" ${external}`
-const titles = ['快速上手', '扫码登录', '全部扩展', '自选歌曲', '创建与备份', '离线练习', '常见问题', '隐私与退出']
-const symbols = ['disc', 'qr', 'albums', 'list', 'download', 'grid', 'help', 'shield']
+const titles = ['快速上手', '扫码登录', '全部扩展', '自选歌曲', '智能推荐', '创建与备份', '离线练习', '常见问题', '隐私与退出']
+const symbols = ['disc', 'qr', 'albums', 'list', 'sparkles', 'download', 'grid', 'help', 'shield']
 
 // Compile the checked-in manual into both static pages. No runtime markdown
 // dependency, account data, analytics request or third-party iframe is needed.
@@ -51,11 +51,11 @@ export function withGuide(template, markdown, offline = false) {
   const headerLink = `<a class="project-star" ${repoLink} title="喜欢拾音？去 GitHub 点个 Star 收藏" aria-label="在 GitHub 查看拾音仓库，喜欢的话点个 Star 收藏（新标签页）">
       <span>GitHub</span>${star}Star</a>`
   const reader = `
-    <dialog id="userGuide" aria-labelledby="guideTitle" data-start="${offline ? 5 : 0}">
+    <dialog id="userGuide" aria-labelledby="guideTitle" data-start="${offline ? titles.indexOf('离线练习') : 0}">
       <header>
         <h2 id="guideTitle">${icon('help')}使用帮助</h2>
         <a class="guide-download" href="${base}shiyin-guide.pdf" download="拾音网页版使用手册.pdf">
-          ${icon('download')}图解 PDF</a>
+          ${icon('download')}基础图解 PDF</a>
         <button class="icon-btn" id="guideClose" aria-label="关闭使用帮助" autofocus>${icon('x')}</button>
       </header>
       <div class="guide-main">

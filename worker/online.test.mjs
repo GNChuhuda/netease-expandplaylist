@@ -157,6 +157,7 @@ test('预检仅允许指定 Pages 来源、POST 和四个请求头，不发送�
   }
   for (const name of [
     'qr', 'check', 'playlists', 'tracks', 'album', 'create', 'add', 'logout', 'session',
+    'similar', 'popular', 'related',
   ]) {
     const res = await preflight({}, '/api/' + name)
     assert.equal(res.status, 204)
@@ -415,6 +416,135 @@ test('上游错误不会泄漏身份凭证', async () => {
   await b.deny('playlists', {}, {}, 502)
 })
 
+test('推荐只允许正确的登录会话和有效 ID，访客不能用它查询歌曲', async () => {
+  const b = browser()
+  const methods = ['similar', 'related', 'popular']
+  for (const method of methods) await b.deny(method, { id: 1 }, {}, 401)
+  await b.deny('tracks', { id: 1, publicOnly: true }, {}, 401)
+  await b.login()
+  for (const method of methods) {
+    await b.deny(method, { id: 1 }, { 'X-Studio-User': '12' }, 409)
+    await b.deny(method, { id: 1 }, { 'X-Studio-Tab': randomUUID() }, 401)
+    for (const id of [0, -1, 1.5, true, [2], '01', '1,2', '9007199254740992'])
+      await b.deny(method, { id }, {}, 400)
+  }
+  await b.deny('artists', { id: 5 }, {}, 404)
+  assert.deepEqual(b.writes, [])
+})
+
+test('推荐只传必要元数据，匿名响应的 Cookie 和拒绝访问都不能改变已登录账号', async () => {
+  const b = browser()
+  await b.login()
+  const fake = {
+    id: '123', name: '测试歌曲', url: 'private', album: { id: '61', name: '测试专辑' },
+    artists: [{ id: '8', name: '歌手', alias: 'private' }, { name: '合作歌手' }],
+  }
+  const expected = {
+    id: 123, name: '测试歌曲', artist: '歌手 / 合作歌手', artists: [{ id: 8, name: '歌手' }],
+    albumId: 61, album: '测试专辑', cover: '',
+  }
+  const guestCookies = ['MUSIC_U=visitor', '__csrf=visitor']
+  b.api.simi_song = (query) => {
+    assert.deepEqual(query, { id: 3, limit: 40, cookie: {} })
+    return ok({ songs: [null, { id: -3 }, { ...fake, id: 3 }, fake, fake] }, guestCookies)
+  }
+  assert.deepEqual(await b.post('similar', { id: '3', limit: 200, uid: 42 }), { songs: [expected] })
+  b.api.artist_top_song = ({ cookie }) => {
+    assert.deepEqual(cookie, {})
+    return ok({ songs: [{ ...fake, album: null, al: fake.album, ar: fake.artists }] })
+  }
+  assert.deepEqual(await b.post('popular', { id: 8 }), { songs: [expected] })
+  b.api.simi_playlist = ({ cookie }) => {
+    assert.deepEqual(cookie, {})
+    return ok({ playlists: [
+      { id: '20', privacy: 0, name: '名称', creator: { nickname: '姓名' } },
+      { id: 20 }, { id: 21, privacy: 10 }, { id: 22, private: true }, { id: 0 },
+    ] })
+  }
+  assert.deepEqual(await b.post('related', { id: 3 }), { playlists: [{ id: 20 }] })
+  for (const code of [301, 401, 403, 404]) {
+    b.api.simi_playlist = () => ok({ code }, guestCookies)
+    assert.deepEqual(await b.post('related', { id: 3 }), { playlists: [] })
+  }
+  b.api.simi_song = () => ok({ songs: null })
+  assert.deepEqual(await b.post('similar', { id: 3 }), { songs: [] })
+  b.api.simi_song = () => ok({ songs: {} })
+  await b.deny('similar', { id: 3 }, {}, 502)
+  b.api.simi_song = () => ok({ code: 509 })
+  await b.deny('similar', { id: 3 }, {}, 429)
+  assert.equal((await b.post('playlists')).playlists[0].id, 7)
+  assert.deepEqual(b.writes, [])
+})
+
+test('推荐候选条数和字段有上限，包含失效条目时仍可返回有效结果', async () => {
+  const b = browser()
+  await b.login()
+  const items = Array.from({ length: 90 }, (_, i) => ({
+    id: i + 10, name: '歌'.repeat(400), ar: [{ id: 8, name: '歌手' }], privacy: 0,
+  }))
+  b.api.simi_song = b.api.artist_top_song = () => ok({ songs: items })
+  b.api.simi_playlist = () => ok({ playlists: items })
+  const { songs } = await b.post('similar', { id: 1 })
+  assert.equal(songs.length, 40)
+  assert.equal(songs[0].name.length, 256)
+  assert.equal((await b.post('popular', { id: 8 })).songs.length, 50)
+  assert.equal((await b.post('related', { id: 1 })).playlists.length, 10)
+})
+
+test('相似歌单匿名读取并确认公开，私密及未知权限跳过，原歌单可读取且保留失效 ID', async () => {
+  const b = browser()
+  await b.login()
+  let privacy
+  let details = 0
+  b.api.playlist_detail = ({ cookie }) => {
+    assert.deepEqual(cookie, {})
+    return ok({ playlist: { privacy, trackIds: [{ id: 13 }, { id: '27' }] } }, ['MUSIC_U=visitor'])
+  }
+  b.api.song_detail = ({ cookie, ids }) => {
+    details++
+    assert.deepEqual(cookie, {})
+    assert.equal(ids, '13,27')
+    return ok({ songs: [{ id: '27', name: '曲目', ar: [{ name: '歌手', id: 5 }] }] })
+  }
+  const request = { id: 50, offset: 0, limit: 40, publicOnly: true }
+  await b.deny('tracks', { ...request, publicOnly: 'false' }, {}, 400)
+  for (privacy of [10, '10', null, undefined, false]) {
+    await b.deny('tracks', request, {}, 404)
+  }
+  assert.equal(details, 0)
+  privacy = 0
+  const visible = await b.post('tracks', request)
+  assert.equal(details, 1)
+  assert.deepEqual(visible.songs[0].artists, [{ id: 5, name: '歌手' }])
+  assert.deepEqual(visible.unavailableIds, [13])
+  b.api.playlist_detail = ({ cookie }) => {
+    assert.equal(cookie.MUSIC_U, 'login-secret-42')
+    return ok({ playlist: { privacy: 10, trackIds: [{ id: 13 }, { id: '27' }] } })
+  }
+  b.api.song_detail = ({ cookie, ids }) => {
+    assert.equal(cookie.MUSIC_U, 'login-secret-42')
+    assert.equal(ids, '27')
+    return ok({ songs: [] })
+  }
+  assert.deepEqual(await b.post('tracks', { id: 7, offset: 1 }), {
+    songs: [], unavailableIds: [27], nextOffset: 2, total: 2,
+  })
+})
+
+test('推荐和公开歌单共用短时限流，原歌单与退出不受影响', async (t) => {
+  t.mock.method(Date, 'now', () => 420000)
+  const b = browser()
+  await b.login()
+  let calls = 0
+  b.api.simi_song = () => { calls++; return ok({ songs: [] }) }
+  for (let i = 0; i < 90; i++) await b.post('similar', { id: 13 })
+  for (const action of ['similar', 'related', 'popular', 'tracks'])
+    await b.deny(action, { id: 7, publicOnly: true }, {}, 429)
+  assert.equal(calls, 90)
+  assert.equal((await b.post('playlists')).playlists[0].id, 7)
+  await b.post('logout')
+})
+
 test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览器与上游凭证', async (t) => {
   // The transport is mocked before the first request. No account, network
   // connection, real authentication material or external write is needed.
@@ -428,6 +558,9 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
       code: 200, profile: { userId: 42, nickname: '测试用户', phone: 'not-for-client' },
     }],
     ['https://music.163.com/weapi/user/playlist', { code: 200, playlist: [] }],
+    ['https://music.163.com/weapi/v1/discovery/simiSong', { code: 200, songs: [] }],
+    ['https://music.163.com/weapi/discovery/simiPlaylist', { code: 200, playlists: [] }],
+    ['https://music.163.com/weapi/artist/top/song', { code: 200, songs: [] }],
     ['https://music.163.com/weapi/playlist/create', { code: 200, id: 50 }],
     ['https://interface.music.163.com/eapi/playlist/manipulate/tracks', { code: 200 }],
   ])
@@ -441,7 +574,9 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
     assert.equal(headers.has('cf-connecting-ip'), false)
     assert.equal(headers.has('origin'), false)
     assert.doesNotMatch(headers.get('cookie'), /unrelated/)
-    if (calls.length >= 2) assert.match(headers.get('cookie'), /MUSIC_U=fake-login/)
+    if (url.includes('/discovery/') || url.endsWith('/artist/top/song'))
+      assert.doesNotMatch(headers.get('cookie'), /MUSIC_U|MUSIC_A|__csrf|deviceId/)
+    else if (calls.length >= 2) assert.match(headers.get('cookie'), /MUSIC_U=fake-login/)
     const data = fake.get(url)
     assert.ok(data)
     calls.push(url)
@@ -475,6 +610,9 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
   assert.match((await invoke('qr')).image, /^data:image\/svg\+xml;base64,/)
   assert.deepEqual(await invoke('check'), { code: 803, user })
   assert.deepEqual(await invoke('playlists'), { playlists: [] })
+  assert.deepEqual(await invoke('similar', { id: 30 }), { songs: [] })
+  assert.deepEqual(await invoke('related', { id: 30 }), { playlists: [] })
+  assert.deepEqual(await invoke('popular', { id: 25 }), { songs: [] })
   assert.deepEqual(await invoke('create', { name: '测试歌单', privacy: 10 }), { id: 50 })
   assert.deepEqual(await invoke('add', { id: 50, ids: [1, 5] }), {})
   assert.deepEqual(await invoke('logout'), {})

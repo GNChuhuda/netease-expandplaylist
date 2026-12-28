@@ -117,7 +117,7 @@ function renderPlaylists() {
       .querySelector('[aria-pressed="true"]')
       ?.setAttribute('aria-pressed', 'false')
     button.setAttribute('aria-pressed', 'true')
-    if (mode === 'custom') showPicker()
+    if (mode !== 'full') showPicker()
   }
 }
 function countName() {
@@ -127,7 +127,7 @@ function countName() {
 }
 function suggestedName(item) {
   if (!item) return ''
-  const suffix = mode === 'custom' ? ' · 自选版' : ' · 扩展版'
+  const suffix = mode === 'discover' ? ' · 新发现' : mode === 'custom' ? ' · 自选版' : ' · 扩展版'
   return item.name.slice(0, 40 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
 }
 function select(item) {
@@ -148,18 +148,25 @@ function select(item) {
   updatePreview()
 }
 
+function activeSelection() {
+  return mode === 'discover' ? previewCache?.discovery : previewCache?.selection
+}
 function updatePreview() {
-  const custom = mode === 'custom'
-  const count = previewCache?.selection?.size || 0
+  const custom = mode !== 'full'
+  const selection = activeSelection()
+  const count = selection?.size || 0
   const picking = custom && !$('picker').hidden
   $('preview').disabled = loading || !selected?.count || (custom && (!picking || !count))
-  $('previewLabel').textContent = custom ? '预览已选歌曲' : '预览扩展结果'
+  $('previewLabel').textContent = mode === 'discover' ? '预览推荐歌单' : custom ? '预览已选歌曲' : '预览扩展结果'
   $('toSettings').hidden = !selected || (custom && (!picking || !count))
   $('mobileLabel').textContent = custom ? '已选 ' + count + ' 首 · 扩展设置' : '扩展设置'
   $('pickSummary').hidden = !custom
   $('pickSummary').textContent = !custom ? '' : !picking
-    ? '请选择要扩展的歌单。'
-    : !count ? '请勾选想加入新歌单的歌曲。' : '将加入新歌单 · ' + count + ' 首'
+    ? mode === 'discover' ? '请选择一张歌单作为推荐依据。' : '请选择要扩展的歌单。'
+    : !count ? '请勾选想加入新歌单的歌曲。'
+    : mode === 'discover' ? '已选 ' + count + ' 首推荐' +
+      (selection.includeOriginals ? '，另保留 ' + selection.data.originals.length + ' 首原曲' : '，不含原曲')
+    : '将加入新歌单 · ' + count + ' 首'
 }
 function showLibrary(scroll = false) {
   pickerRequest?.abort()
@@ -177,14 +184,27 @@ function showPicker() {
   $('library').hidden = true
   $('picker').hidden = false
   updatePreview()
-  openPicker({
+  $('picker').setAttribute('aria-label', mode === 'discover' ? '智能推荐' : '自选歌曲')
+  const options = {
     source: selected,
     cache: previewCache,
     expired,
     signal: pickerRequest.signal,
     change: () => showLibrary(true),
     changed: updatePreview,
-  })
+  }
+  if (mode === 'discover') {
+    // Don't make QR sign-in wait for the recommendation and evaluation code.
+    $('picker').textContent = '正在打开智能推荐…'
+    import('./discover-view.mjs')
+      .then(({ openDiscovery }) => {
+        if (!options.signal.aborted) return openDiscovery(options)
+      })
+      .catch(() => {
+        if (!options.signal.aborted) $('picker').replaceChildren(
+          empty('智能推荐未能加载，请稍后重试。', 'alert', '返回歌单', options.change))
+      })
+  } else openPicker(options)
   $('modeBar').scrollIntoView({ block: 'start' })
 }
 function switchMode(next) {
@@ -192,7 +212,9 @@ function switchMode(next) {
   mode = next
   for (const button of $('modes').children)
     button.setAttribute('aria-pressed', button.dataset.mode === mode)
-  $('modeHint').textContent = mode === 'custom'
+  $('modeHint').textContent = mode === 'discover'
+    ? '从相似歌曲和关联歌手中发现新歌，默认跳过原专辑。'
+    : mode === 'custom'
     ? '选择歌单后自动展开曲目，只加入勾选的歌曲。'
     : '保留原曲，自动补全专辑并去重。'
   if (rename) {
@@ -200,8 +222,8 @@ function switchMode(next) {
     countName()
   }
   showLibrary()
-  if (mode === 'custom' && chosen && selected) showPicker()
-  else if (mode === 'custom' && !chosen) {
+  if (mode !== 'full' && chosen && selected) showPicker()
+  else if (mode !== 'full' && !chosen) {
     select(null)
     renderPlaylists()
   } else if (mode === 'full' && !selected && playlists.length) {
@@ -259,7 +281,7 @@ async function loadLibrary() {
   }
   loading = false
   $('refresh').disabled = false
-  select(mode === 'custom' ? null :
+  select(mode !== 'full' ? null :
     playlists.find((p) => p.id === selected?.id) ||
       playlists.find((p) => p.count) ||
       playlists[0],
@@ -490,8 +512,9 @@ $('profile').onclick = () =>
 $('settingsForm').onsubmit = (event) => {
   event.preventDefault()
   if (!user || !selected?.count || loading || $('preview').disabled) return
-  const custom = mode === 'custom'
-  if (custom && (!previewCache.selection?.size || $('picker').hidden)) return
+  const custom = mode !== 'full'
+  const selection = activeSelection()
+  if (custom && (!selection?.size || $('picker').hidden)) return
   preview({
     source: selected,
     name: $('name').value.trim(),
@@ -499,7 +522,8 @@ $('settingsForm').onsubmit = (event) => {
     expired,
     save: saveRecord,
     custom,
-    cache: custom ? { result: previewCache.selection.selectedResult() } : previewCache,
+    recommended: mode === 'discover',
+    cache: custom ? { result: selection.selectedResult() } : previewCache,
   })
 }
 

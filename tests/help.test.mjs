@@ -14,7 +14,8 @@ for (const offline of [false, true]) {
   const prefix = offline ? '../' : './'
   test(dir + ' 站内手册包含所有章节和本地 PDF，章节切换不会改变网页地址', () => {
     const guide = page.match(/<dialog id="userGuide"[\s\S]+?<\/dialog>/)[0]
-    assert.ok(guide.includes('data-start="' + (offline ? 5 : 0) + '"'))
+    assert.ok(guide.includes('data-start="' + (offline ? 6 : 0) + '"'))
+    assert.ok(guide.includes('评估推荐'))
     for (const [i, name] of ['快速上手', ...titles].entries()) {
       assert.ok(guide.includes('<h3 id="topic-' + i + '">' + name + '</h3>'))
       assert.ok(guide.includes('data-topic="' + i + '"'))

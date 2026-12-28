@@ -1,4 +1,4 @@
-// A small adapter for the ten operations used by the playlist app. The client
+// A small adapter for the operations used by the playlist app. The client
 // cannot choose an arbitrary upstream URL, protocol, proxy or module.
 const request = require('./util/request')
 const operations = {
@@ -10,6 +10,9 @@ const operations = {
   playlist_detail: require('./module/playlist_detail'),
   song_detail: require('./module/song_detail'),
   album: require('./module/album'),
+  simi_song: require('./module/simi_song'),
+  simi_playlist: require('./module/simi_playlist'),
+  artist_top_song: require('./module/artist_top_song'),
   playlist_create: require('./module/playlist_create'),
   playlist_tracks: require('./module/playlist_tracks'),
 }

@@ -2,6 +2,11 @@
 // cookies, login details or raw addresses are used as keys. The salt and
 // counters rotate together. This is separate from session authorization.
 const encoder = new TextEncoder()
+const budgets = new Map([
+  ['qr', { instance: 600, ip: 18, tab: 6 }],
+  ['check', { instance: 18000, ip: 450, tab: 45 }],
+  ['discovery', { instance: 12000, ip: 900, tab: 90 }],
+])
 let bucket
 
 async function fingerprint(salt, value) {
@@ -21,7 +26,8 @@ function consume(counters, id, max) {
 }
 
 export async function allowRequest(method, headers, tab) {
-  if (method !== 'qr' && method !== 'check') return true
+  const budget = budgets.get(method)
+  if (!budget) return true
   const minute = Math.floor(Date.now() / 60000)
   if (minute !== bucket?.minute) {
     bucket = {
@@ -30,18 +36,18 @@ export async function allowRequest(method, headers, tab) {
       counters: new Map(),
       qr: 0,
       check: 0,
+      discovery: 0,
     }
   }
   const window = bucket
-  const qr = method === 'qr'
-  if (window[method] >= (qr ? 600 : 18000)) return false
+  if (window[method] >= budget.instance) return false
   const address = headers.get('cf-connecting-ip')
   if (address && address.length < 64) {
     const ipId = await fingerprint(window.salt, method + '/ip/' + address)
-    if (!consume(window.counters, ipId, qr ? 18 : 450)) return false
+    if (!consume(window.counters, ipId, budget.ip)) return false
   }
   const tabId = await fingerprint(window.salt, method + '/tab/' + tab)
-  if (!consume(window.counters, tabId, qr ? 6 : 45)) return false
+  if (!consume(window.counters, tabId, budget.tab)) return false
   window[method] += 1
   return true
 }

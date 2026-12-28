@@ -12,6 +12,7 @@
     <title>拾音 · 网易云歌单扩展</title>
     <link rel="icon" href="logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="studio.css" />
+    <link rel="stylesheet" href="discover.css" />
     <script type="module" src="./entry.mjs"></script>
   </head>
   <body>
@@ -57,7 +58,7 @@
               ></span>
             </h1>
             <p>
-              选一张喜欢的歌单，补全每首歌所在的专辑。<br />整张加入，或只选喜欢的歌。原歌单会保留。
+              选一张喜欢的歌单，补全专辑或发现相似歌曲。<br />整张加入，或只选喜欢的歌。原歌单会保留。
             </p>
           </div>
           <div class="signin">
@@ -100,7 +101,7 @@
               ></span>
             </h1>
             <p>
-              找齐歌单里每首歌所在的专辑，<span>整张加入或挑选喜欢的歌。</span>
+              补全整张专辑，挑选喜欢的歌，<span>或从智能推荐里发现新歌手。</span>
             </p>
           </div>
         </div>
@@ -108,6 +109,7 @@
           <div id="modes" role="group" aria-label="扩展模式">
             <button data-mode="full" aria-pressed="true"><i data-icon="albums"></i>全部扩展</button>
             <button data-mode="custom" aria-pressed="false"><i data-icon="list"></i>自选歌曲</button>
+            <button data-mode="discover" aria-pressed="false"><i data-icon="sparkles"></i>智能推荐</button>
           </div>
           <p id="modeHint">保留原曲，自动补全专辑并去重。</p>
         </div>

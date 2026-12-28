@@ -118,9 +118,13 @@ async function call(api, name, jar, input = {}) {
   const res = await api[name]({ ...input, cookie: { ...jar } })
   const data = res?.body?.body || res?.body
   const code = Number(data?.code ?? data?.data?.code ?? res?.status)
-  if ([301, 401].includes(code)) throw new Failure(401, expired)
-  if ([429, 509].includes(code))
+  if ([429, 509].includes(code) || [429, 509].includes(res?.status))
     throw new Failure(429, '请求过于频繁，请稍后再试')
+  // A catalog endpoint can decline anonymous access. Never use the user's
+  // credentials to retry or treat this as expiration of their own session.
+  if (jar === null && [301, 401, 403, 404].includes(code))
+    throw new Failure(404, '该推荐来源暂不可用')
+  if ([301, 401].includes(code)) throw new Failure(401, expired)
   if (name === 'album' && code === 404) throw new Failure(404, '专辑不可用')
   if (name === 'login_qr_check') {
     verified(
@@ -140,11 +144,12 @@ async function call(api, name, jar, input = {}) {
       }[code] || '网易云请求未成功，请稍后再试',
     )
   }
-  merge(jar, res.cookie)
+  if (jar !== null) merge(jar, res.cookie)
   return data
 }
 
 function cover(value) {
+  if (typeof value !== 'string' || value.length > 1024) return ''
   try {
     const url = new URL(value)
     if (
@@ -156,16 +161,67 @@ function cover(value) {
   return ''
 }
 
+function label(text, max = 256) {
+  return typeof text === 'string' ? text.trim().slice(0, max) : ''
+}
+
 function song(s, album) {
   const a = s.al || s.album || album
+  const credits = Array.isArray(s.ar) ? s.ar : s.artists
+  const names = []
+  const artists = []
+  for (const item of Array.isArray(credits) ? credits.slice(0, 20) : []) {
+    const name = label(item?.name, 120)
+    if (!name) continue
+    names.push(name)
+    if (validId(item.id)) artists.push({ id: Number(item.id), name })
+  }
   return {
-    id: s.id,
-    name: s.name || '未知歌曲',
-    artist: (s.ar || s.artists || []).map((x) => x.name).join(' / '),
-    albumId: a?.id || null,
-    album: a?.name || '',
+    id: Number(s.id),
+    name: label(s.name) || '未知歌曲',
+    artist: names.join(' / '),
+    artists,
+    albumId: validId(a?.id) ? Number(a.id) : null,
+    album: label(a?.name),
     cover: cover(a?.picUrl || album?.picUrl),
   }
+}
+
+const sources = new Map([
+  ['similar', { name: 'simi_song', key: 'songs', max: 40 }],
+  ['related', { name: 'simi_playlist', key: 'playlists', max: 10 }],
+  ['popular', { name: 'artist_top_song', key: 'songs', max: 50 }],
+])
+
+async function recommendations(get, method, id) {
+  const { name, key, max } = sources.get(method)
+  let data
+  try {
+    data = await get(name, { id: Number(id), limit: max })
+  } catch (error) {
+    if (error instanceof Failure && error.status === 404) return { [key]: [] }
+    throw error
+  }
+  const items = data[key]
+  if (items === null) return { [key]: [] }
+  verified(Array.isArray(items))
+  const results = new Map()
+  for (const item of items) {
+    if (!validId(item?.id)) continue
+    const candidateId = Number(item.id)
+    if (results.has(candidateId)) continue
+    if (key === 'playlists') {
+      // Some lists omit privacy. Return references only. Reading the tracks
+      // requires a fresh anonymous lookup with explicit public visibility.
+      if (item.private || (item.privacy != null && ![0, '0'].includes(item.privacy))) continue
+      results.set(candidateId, { id: candidateId })
+    } else {
+      if (!label(item.name) || (method === 'similar' && candidateId === Number(id))) continue
+      results.set(candidateId, song(item))
+    }
+    if (results.size === max) break
+  }
+  return { [key]: [...results.values()] }
 }
 
 async function playlists(get, uid) {
@@ -191,9 +247,10 @@ async function playlists(get, uid) {
   }
 }
 
-async function tracks(get, { id, offset = 0, limit = 500 }) {
+async function tracks(get, { id, offset = 0, limit = 500, publicOnly = false }) {
   check(
     validId(id) &&
+      typeof publicOnly === 'boolean' &&
       Number.isSafeInteger(offset) &&
       offset >= 0 &&
       Number.isInteger(limit) &&
@@ -201,6 +258,13 @@ async function tracks(get, { id, offset = 0, limit = 500 }) {
       limit <= 500,
   )
   const { playlist } = await get('playlist_detail', { id })
+  if (publicOnly) {
+    check(
+      [0, '0'].includes(playlist?.privacy) && !playlist.private,
+      404,
+      '此推荐歌单不公开或不可用',
+    )
+  }
   verified(Array.isArray(playlist?.trackIds))
   const total = playlist.trackIds.length
   const nextOffset = Math.min(total, offset + limit)
@@ -208,15 +272,16 @@ async function tracks(get, { id, offset = 0, limit = 500 }) {
     .slice(offset, nextOffset)
     .map((x) => x?.id)
     .filter(validId)
-  if (!ids.length) return { songs: [], total, nextOffset }
+  if (!ids.length) return { songs: [], unavailableIds: [], total, nextOffset }
   const data = await get('song_detail', { ids: ids.join(',') })
   verified(Array.isArray(data.songs))
-  const map = new Map(data.songs.filter(Boolean).map((s) => [Number(s.id), s]))
+  const map = new Map(data.songs.filter((s) => validId(s?.id)).map((s) => [Number(s.id), s]))
   return {
     songs: ids
       .map((i) => map.get(Number(i)))
       .filter(Boolean)
       .map((s) => song(s)),
+    unavailableIds: ids.map(Number).filter((id) => !map.has(id)),
     total,
     nextOffset,
   }
@@ -330,6 +395,20 @@ export async function handleApi(req, env, api) {
       '账号已切换，请重新扫码',
     )
     const { id, ids, name, privacy } = input
+    const discover = sources.has(method)
+    if (discover || (method === 'tracks' && input.publicOnly === true)) {
+      check(validId(id))
+      check(
+        await allowRequest('discovery', h, tab),
+        429,
+        '获取推荐过于频繁，请稍等一分钟再试',
+      )
+      const getPublic = (key, params) => call(api, key, null, params)
+      const result = discover
+        ? await recommendations(getPublic, method, id)
+        : await tracks(getPublic, input)
+      return await tools.reply(result, state)
+    }
     const get = (key, params) => call(api, key, state.cookie, params)
     let result
     switch (method) {

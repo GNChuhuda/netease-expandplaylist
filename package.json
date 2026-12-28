@@ -10,6 +10,7 @@
     "start": "node studio/server.js",
     "studio": "node studio/server.js --open",
     "test": "node --test studio/*.test.js studio/*.test.mjs worker/*.test.mjs tests/*.test.mjs",
+    "evaluate": "node scripts/evaluate.mjs",
     "build:pages": "node scripts/pages.mjs",
     "build:worker": "wrangler deploy --dry-run --outdir dist/worker",
     "deploy:worker": "wrangler deploy"
@@ -24,6 +25,7 @@
     "tough-cookie": "^6.0.0"
   },
   "devDependencies": {
+    "linkedom": "0.18.12",
     "marked": "16.4.2",
     "wrangler": "4.177.0"
   }

@@ -1,0 +1,150 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { chooseSeeds, rankRecommendations, baselineRecommendations } from '../web/recommend.mjs'
+
+function song(id, artist = id, albumId = id, name = '歌曲' + id) {
+  return {
+    id, name, albumId,
+    artist: '歌手' + artist,
+    artists: [{ id: artist, name: '歌手' + artist }],
+  }
+}
+const ids = songs => songs.map(s => Number(s.id))
+const originals = [song(1), song(2), song(3)]
+const similar = (seedId, ...songs) => ({ kind: 'similar', seedId, sourceId: seedId, songs })
+const rank = (evidence, options) => rankRecommendations({ originals, evidence, ...options })
+
+test('代表曲覆盖常见歌手、不同专辑和列表前中后段，选择可复现', () => {
+  const ordered = Array.from({ length: 25 }, (_, i) => song(i + 1))
+  assert.deepEqual(ids(chooseSeeds(ordered, 3)), [1, 25, 13])
+  assert.equal(chooseSeeds(ordered).length, 12)
+  const repeated = [song(1), song(2, 2), song(3, 2), song(4, 2), song(5, 3)]
+  assert.deepEqual(chooseSeeds(repeated, 3).map(s => s.artist), ['歌手2', '歌手3', '歌手1'])
+  const solo = [song(1, 1, 7), song(2, 1, 8), song(3, 1, 7)]
+  assert.deepEqual(ids(chooseSeeds(solo, 2)), [1, 2])
+  assert.deepEqual(chooseSeeds(ordered, 0), [])
+  assert.deepEqual(chooseSeeds([]), [])
+})
+
+test('同一 ID 只选一次，同歌手版本不重复入选，缺专辑与歌手数组也可用', () => {
+  const source = [
+    { id: '4', name: 'Ｓｕｎ', artist: 'Name' },
+    { id: 4, name: '不同标签', artist: '第二人' },
+    { id: 5, name: 'Sun（Live）', artist: 'name' },
+    { id: 6, name: 'Sun', artist: '另一位' },
+    { id: 0 }, null,
+  ]
+  assert.deepEqual(ids(chooseSeeds(source)), [4, 6])
+})
+
+test('排除原曲、原专辑、不可用和已见 ID，数据不足不放宽限制', () => {
+  const list = [similar(1, song('1'), song(4, 4, '2'), song(5), song(6), song('6'), song(-1))]
+  const filters = { unavailableIds: ['5'], seenIds: new Set([6]), limit: 100 }
+  assert.deepEqual(rank(list, filters), [])
+  assert.deepEqual(ids(rank(list, { ...filters, excludeAlbums: false })), [4])
+  assert.deepEqual(rank(list, { limit: 0 }), [])
+  assert.deepEqual(rank(list, { originals: [] }), [])
+  assert.deepEqual(rank([{ ...similar(2, song(6)), sourceId: 1 }, similar(100, song(7))]), [])
+})
+
+test('按歌手 ID 与规范化标题去重，保留翻唱者、同名不同 ID 歌手及有效副标题', () => {
+  const anchor = song(1, 1, 1, '月 色')
+  const evidence = [similar(1,
+    { id: 10, name: '月色（Live）', artist: '歌手1' },
+    song(11, 1, 11, '月色 - Remastered'),
+    song(12, 1, 12, '月色 (Part II)'),
+    song(13, 4, 13, '月色'),
+    song(14, 4, 14, '月色【伴奏版】'),
+    { ...song(15, 5), artists: [{ id: 1, name: '别名' }], name: '月色' },
+    song(16, 1, 16, '月色 (2018 Remaster) - Live'),
+    song(17, 1, 17, '月 色（夜空 Remix）'),
+  )]
+  assert.deepEqual(ids(rank(evidence, { originals: [anchor] })), [12, 13])
+  const namesake = { ...song(20, 1, 5, '月色'), artists: [{ id: 5, name: '歌手1' }] }
+  assert.deepEqual(ids(rank([similar(1, namesake)], { originals: [anchor] })), [20])
+})
+
+test('合作作品计入所有歌手的配额，同一专辑最多两首，未知专辑互不挤占', () => {
+  const duets = Array.from({ length: 6 }, (_, i) => {
+    const item = song(10 + i)
+    item.artists.push({ id: 42 })
+    return item
+  })
+  const album = [song(20, 20, 55), song(21, 21, '55'), song(22, 22, 55)]
+  const unknown = [song(30, 30, 0), song(31, 31, null), song(32, 32, '')]
+  const evidence = [similar(1, ...duets, ...album, ...unknown)]
+  assert.deepEqual(ids(rank(evidence)), [10, 11, 12, 20, 21, 30, 31, 32])
+  const baseline = baselineRecommendations({ originals, evidence })
+  assert.deepEqual(ids(baseline.songs), ids(rank(evidence)))
+  assert.equal(baseline.candidateIds.length, 12)
+})
+
+test('只看新歌手排除合作原唱、歌手未知和原歌手来源，缺 ID 时按名字匹配', () => {
+  const duet = song(10)
+  duet.artists.push({ id: '1', name: '艺名' })
+  const list = [similar(1, duet, { id: 11, artist: '歌手2 / 未知' }, { id: 12 }, song(13)),
+    { kind: 'popular', sourceId: 3, seedId: 3, songs: [song(14, 3)] }]
+  assert.deepEqual(ids(rank(list, { onlyNewArtists: true })), [13])
+  const results = rank(list)
+  assert.deepEqual(ids(results.filter(r => r.newArtist)), [13])
+  assert.match(results.find(r => r.id === 14).reason, /歌曲3/)
+})
+
+test('探索程度只改变排序，熟悉端和探索端优先不同，平衡时按四项权重计分', () => {
+  const evidence = [similar(1, song(10, 1)), similar(2, song(11, 11))]
+  assert.deepEqual(ids(rank(evidence, { exploration: 0 })), [10, 11])
+  assert.deepEqual(ids(rank(evidence, { exploration: 100 })), [11, 10])
+  assert.deepEqual(rank(evidence, { exploration: 120 }), rank(evidence, { exploration: 100 }))
+  const [known, fresh] = rank(evidence)
+  assert.ok(Math.abs(known.score - 0.60) < 1e-10)
+  assert.ok(Math.abs(fresh.score - 0.55) < 1e-10)
+  assert.equal(fresh.reason, '《歌曲2》的相似歌曲')
+})
+
+test('多曲共同命中可以超过单路第一名，重复列表不加分，证据乱序不改变输出', () => {
+  const list = similar(1, song(10), song('11'), song(11))
+  const extra = { kind: 'related', seedId: 3, sourceId: 45, songs: [song(11)] }
+  const evidence = [list, similar(2, song(11)), extra]
+  const snapshot = structuredClone(evidence)
+  const results = rank(evidence)
+  assert.deepEqual(ids(rank([list])), [10, 11])
+  assert.deepEqual(ids(results), [11, 10])
+  assert.match(results[0].reason, /3 首原曲/)
+  assert.ok(results.every(s => s.score > 0 && s.score <= 1))
+  assert.deepEqual(results, rank([...evidence].reverse()))
+  assert.deepEqual(results, rank([...evidence, list, extra]))
+  assert.deepEqual(snapshot, evidence)
+})
+
+test('相似歌曲歌手与相关歌单提供可追溯的理由，不暗示官方歌手相似度', () => {
+  const evidence = [
+    { kind: 'artist', seedId: 2, sourceId: 45, songs: [song(10, 45)] },
+    { kind: 'related', seedId: 1, sourceId: 46, songs: [song(11)] },
+  ]
+  const [artist, related] = rank(evidence)
+  assert.match(artist.reason, /相似歌曲/)
+  assert.doesNotMatch(artist.reason, /相似歌手/)
+  assert.match(related.reason, /歌曲1.*相关歌单/)
+  assert.ok(Math.abs(artist.score - (0.40 * 0.8 + 0.20 * 0.8 + 0.15)) < 1e-10)
+})
+
+test('基线按各个独立列表的倒数名次求和，重复来源只计最佳名次', () => {
+  const evidence = [
+    similar(1, song(10), song(11)),
+    { kind: 'related', seedId: 3, sourceId: 56, songs: [song(11)] },
+    { kind: 'related', seedId: 2, sourceId: 56, songs: [song(1), song(11)] },
+  ]
+  const result = baselineRecommendations({ originals, evidence, limit: 1 })
+  assert.deepEqual(result.candidateIds, [11, 10])
+  assert.deepEqual(ids(result.songs), [11])
+  assert.equal(result.songs[0].score, 1 / 61 + 1 / 62)
+  assert.equal(result.songs[0].newArtist, true)
+})
+
+test('只有歌曲和歌手 ID 时仍能去重、限制歌手数和识别原歌手', () => {
+  const minimal = (id, singer) => ({ id, artists: [{ id: singer }] })
+  const tracks = Array.from({ length: 6 }, (_, i) => minimal(i + 2, i ? 2 : 1))
+  const evidence = [similar(1, ...tracks)]
+  const options = { originals: [minimal(1, 1)], onlyNewArtists: true }
+  assert.deepEqual(ids(rank(evidence, options)), [3, 4, 5])
+})

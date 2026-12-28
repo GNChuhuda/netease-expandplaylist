@@ -5,7 +5,7 @@ module.exports = (query, request) => {
   const data = {
     id: query.id,
     n: 100000,
-    s: query.s || 8,
+    s: 0,
   }
   return request(`/api/v6/playlist/detail`, data, createOption(query))
 }

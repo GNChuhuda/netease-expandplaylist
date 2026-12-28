@@ -4,7 +4,9 @@
 
 [离线曲库版](https://gnchuhuda.github.io/netease-expandplaylist/offline/) · [下载本机版 ZIP](https://github.com/GNChuhuda/netease-expandplaylist/archive/refs/heads/main.zip)
 
-选一张歌单，收录原曲所属专辑里的其他歌曲，按歌曲 ID 去重。先预览新增歌曲和曲目总数，再决定是否创建新歌单。原歌单保持不变。
+选一张歌单，补全专辑、自选歌曲，或通过[智能推荐](USER_GUIDE.md#智能推荐)发现原专辑之外的音乐。先预览，再决定是否创建新歌单。原歌单保持不变。
+
+扫码版选「智能推荐」后，点「评估推荐」可直接比较两种排序。推荐在浏览器内计算，不需要模型密钥。开发者可运行 `npm run evaluate` 查看虚构示例，详见[推荐算法与评估方法](RECOMMENDATION_EVAL.md)。
 
 第一次使用，可以从[扫码登录](USER_GUIDE.md#扫码登录)开始。想保留原曲、只加几首新歌，请看[自选歌曲示例](USER_GUIDE.md#怎样保留原曲并只加两首新歌)。如果写入中断，请先看[创建与备份](USER_GUIDE.md#创建与备份)，避免重复创建。
 
