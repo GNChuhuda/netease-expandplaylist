@@ -9,7 +9,10 @@
   "scripts": {
     "start": "node studio/server.js",
     "studio": "node studio/server.js --open",
-    "test": "node --test studio/server.test.js studio/expand.test.mjs studio/library.test.mjs"
+    "test": "node --test studio/*.test.js studio/*.test.mjs worker/*.test.mjs tests/*.test.mjs",
+    "build:pages": "node scripts/pages.mjs",
+    "build:worker": "wrangler deploy --dry-run --outdir dist/worker",
+    "deploy:worker": "wrangler deploy"
   },
   "dependencies": {
     "crypto-js": "^4.2.0",
@@ -19,5 +22,8 @@
     "qrcode": "^1.5.4",
     "safe-decode-uri-component": "^1.2.1",
     "tough-cookie": "^6.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
   }
 }

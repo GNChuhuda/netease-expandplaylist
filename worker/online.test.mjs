@@ -1,0 +1,483 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import worker, { handleWorker } from './index.mjs'
+
+const origin = 'https://gnchuhuda.github.io'
+const server = 'https://worker.example'
+const user = { id: 42, name: '测试用户', avatar: '' }
+const image = 'data:image/png;base64,AA=='
+const ok = (body, cookie = []) => ({
+  status: 200,
+  body: { code: 200, ...body },
+  cookie,
+})
+
+// Each tab has one in-memory envelope. Each uses a distinct simulated
+// NetEase profile and secret so a wrong-account request cannot silently pass.
+function browser(
+  env = { SESSION_KEY: randomBytes(32).toString('hex') },
+  profile = user,
+  endpoint = server,
+) {
+  const tab = randomUUID()
+  const pendingKey = 'pending-secret-' + profile.id
+  const credential = 'login-secret-' + profile.id
+  let envelope = ''
+  let account = ''
+  const writes = []
+  const api = {
+    login_qr_key: () => ok({ data: { unikey: pendingKey } }),
+    login_qr_create: ({ key }) => {
+      assert.equal(key, pendingKey)
+      return ok({ data: { qrimg: image } })
+    },
+    login_qr_check: ({ key }) => {
+      assert.equal(key, pendingKey)
+      return ok({ code: 803 }, [
+        'MUSIC_U=' + credential + '; Path=/; HttpOnly',
+        '__csrf=csrf-secret; Path=/',
+      ])
+    },
+    login_status: ({ cookie }) => {
+      assert.equal(cookie.MUSIC_U, credential)
+      return ok({
+        data: {
+          code: 200,
+          profile: { userId: profile.id, nickname: profile.name, avatarUrl: '' },
+        },
+      })
+    },
+    user_playlist: ({ uid, cookie }) => {
+      assert.equal(Number(uid), profile.id)
+      assert.equal(cookie.MUSIC_U, credential)
+      return ok({ playlist: [{ id: 7, userId: profile.id, name: '原歌单' }] })
+    },
+    playlist_create: ({ name, privacy, cookie }) => {
+      assert.equal(cookie.MUSIC_U, credential)
+      writes.push({ name, privacy })
+      return ok({ id: 89 })
+    },
+    playlist_tracks: ({ op, pid, tracks, cookie }) => {
+      assert.equal(cookie.MUSIC_U, credential)
+      writes.push({ op, pid, tracks })
+      return ok({})
+    },
+  }
+
+  // Only successful calls advance this simulated browser. A rejected request
+  // from another client must not erase this browser's copy of the envelope.
+  async function invoke(method, data, overrides = {}) {
+    const headers = new Headers({
+      Origin: origin,
+      'Sec-Fetch-Site': 'cross-site',
+      'Content-Type': 'application/json',
+      'X-Studio-Tab': tab,
+    })
+    if (envelope) headers.set('X-Studio-Session', envelope)
+    if (account) headers.set('X-Studio-User', account)
+    for (const [name, value] of Object.entries(overrides)) {
+      if (value == null) headers.delete(name)
+      else headers.set(name, value)
+    }
+    const request = new Request(endpoint + '/api/' + method, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(data),
+    })
+    const response = await handleWorker(request, env, api)
+    const text = await response.text()
+    assert.match(response.headers.get('cache-control'), /\bno-store\b/)
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
+    const session = response.headers.get('x-studio-session') || ''
+    assert.equal(response.headers.has('set-cookie'), false)
+    assert.equal(response.headers.has('access-control-allow-credentials'), false)
+    if (response.status === 200 || response.headers.has('content-type')) {
+      assert.equal(response.headers.get('access-control-allow-origin'), origin)
+      assert.equal(response.headers.get('access-control-expose-headers'), 'X-Studio-Session')
+    }
+    assert.doesNotMatch(
+      text + JSON.stringify([...response.headers]),
+      /login-secret|csrf-secret|pending-secret|MUSIC_U=|__csrf=/i,
+    )
+    if (session && session !== 'clear') assert.match(session, /^[\w-]{36,3900}$/)
+    return { status: response.status, session, text }
+  }
+
+  async function post(method, data = {}, headers = {}) {
+    const { status, session, text } = await invoke(method, data, headers)
+    assert.equal(status, 200, method)
+    const result = JSON.parse(text)
+    if (
+      method === 'qr' ||
+      (method === 'check' && result.code === 803) ||
+      (account && method !== 'logout')
+    ) {
+      assert.match(session, /^[\w-]{36,3900}$/)
+    }
+    if (method === 'logout') assert.equal(session, 'clear')
+    if (session === 'clear') {
+      envelope = ''
+      account = ''
+    } else if (session) envelope = session
+    if (method === 'check' && result.code === 803) {
+      account = String(result.user.id)
+    }
+    return result
+  }
+
+  async function deny(method, data = {}, headers = {}, expected) {
+    const { status, session } = await invoke(method, data, headers)
+    if (status === 401 || status === 409) assert.equal(session, 'clear')
+    if (expected) assert.equal(status, expected, method)
+    else assert.ok(status >= 400 && status < 500, method + ': ' + status)
+  }
+
+  async function login() {
+    assert.deepEqual(await post('qr'), { image })
+    const pending = envelope
+    assert.deepEqual(await post('check'), { code: 803, user: profile })
+    assert.notEqual(envelope, pending)
+  }
+  return { api, env, tab, post, deny, login, writes, token: () => envelope }
+}
+
+test('预检仅允许指定 Pages 来源、POST 和四个请求头，不发送浏览器凭证', async () => {
+  const expected = ['content-type', 'x-studio-session', 'x-studio-tab', 'x-studio-user']
+  function preflight(override = {}, path = '/api/qr') {
+    const headers = {
+      Origin: origin,
+      'Sec-Fetch-Site': 'cross-site',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers':
+        'X-Studio-Tab, x-studio-session, Content-Type, X-Studio-User',
+      ...override,
+    }
+    return worker.fetch(new Request(server + path, { method: 'OPTIONS', headers }), {})
+  }
+  for (const name of [
+    'qr', 'check', 'playlists', 'tracks', 'album', 'create', 'add', 'logout', 'session',
+  ]) {
+    const res = await preflight({}, '/api/' + name)
+    assert.equal(res.status, 204)
+    const h = res.headers
+    assert.equal(h.get('access-control-allow-origin'), origin)
+    assert.equal(h.get('access-control-allow-methods'), 'POST')
+    assert.deepEqual(h.get('access-control-allow-headers').split(', ').sort(), expected)
+    assert.equal(h.has('access-control-allow-credentials'), false)
+    assert.equal(h.has('set-cookie'), false)
+    assert.match(h.get('vary'), /Origin/)
+    assert.equal(await res.text(), '')
+  }
+  for (const override of [
+    { Origin: 'null' }, { Origin: 'https://gnchuhuda.github.io.example' },
+    { Origin: 'http://gnchuhuda.github.io' }, { Origin: 'https://other.github.io' },
+    { 'Access-Control-Request-Method': 'PUT' },
+    { 'Access-Control-Request-Headers': 'Content-Type, Authorization' },
+  ]) {
+    const res = await preflight(override)
+    assert.equal(res.status, 403)
+    assert.equal(res.headers.has('access-control-allow-origin'), false)
+  }
+  assert.equal((await preflight({}, '/api/qr?key=1')).status, 404)
+  assert.equal((await preflight({}, '/api/unknown')).status, 404)
+  assert.equal((await worker.fetch(new Request(server + '/api/qr', {
+    headers: { Origin: origin },
+  }), {})).status, 405)
+})
+
+test('同一密钥下另一 Worker 地址也不能使用此站点的会话', async () => {
+  const a = browser()
+  await a.login()
+  const b = browser(a.env, user, 'https://other.example')
+  await b.deny('playlists', {}, {
+    'X-Studio-Tab': a.tab,
+    'X-Studio-User': String(user.id),
+    'X-Studio-Session': a.token(),
+  }, 401)
+  assert.deepEqual(await a.post('session'), { user })
+})
+
+test('二维码超过 3 分钟无法换取登录状态', async (t) => {
+  const a = browser()
+  await a.post('qr')
+  const later = Date.now() + 180000
+  t.mock.method(Date, 'now', () => later)
+  assert.deepEqual(await a.post('check'), { code: 800 })
+  assert.equal(a.token(), '')
+  await a.deny('playlists', {}, {}, 401)
+})
+
+test('跨站请求只允许指定 Pages 来源和有效的标签页标识，未扫码无法读写', async () => {
+  const b = browser()
+  await b.deny('qr', {}, { Origin: 'https://other.example' })
+  await b.deny('qr', {}, { Origin: 'null' })
+  await b.deny('qr', {}, { Origin: null })
+  await b.deny('qr', {}, { Cookie: 'a=1' })
+  await b.deny('qr', {}, { Authorization: 'test' })
+  await b.deny('qr', {}, { 'X-Studio-Tab': null })
+  await b.deny('qr', {}, { 'X-Studio-Tab': '-'.repeat(36) })
+  await b.deny('qr', {}, { 'Content-Type': 'text/plain' })
+  assert.deepEqual(await b.post('session'), { user: null })
+  assert.deepEqual(await b.post('check'), { code: 800 })
+  await b.deny('playlists')
+  await b.deny('tracks', { id: 7 })
+  await b.deny('album', { id: 8 })
+  await b.deny('create', { name: '新歌单', privacy: 10 })
+  await b.deny('add', { id: 89, ids: [1] })
+  assert.deepEqual(b.writes, [])
+})
+
+test('超出请求体字节限制或服务密钥未配置时不会向网易云取码', async () => {
+  const b = browser()
+  let requests = 0
+  b.api.login_qr_key = () => {
+    requests++
+    return ok({ data: { unikey: 'pending-secret' } })
+  }
+  await b.deny('qr', { text: '字'.repeat(6000) }, {}, 413)
+  await b.deny('qr', {}, { 'Content-Length': '16384' }, 413)
+  delete b.env.SESSION_KEY
+  await b.deny('qr', {}, {}, 503)
+  assert.equal(requests, 0)
+})
+
+test('登录和访问只依赖网易云会话，不依赖 ChatGPT 身份', async () => {
+  const b = browser()
+  const first = { 'oai-authenticated-user-id': 'first' }
+  const second = { 'oai-authenticated-user-id': 'second' }
+  await b.deny('playlists', {}, first, 401)
+  assert.deepEqual(await b.post('qr', {}, first), { image })
+  assert.deepEqual(await b.post('check', {}, second), { code: 803, user })
+  for (const headers of [first, {}, second]) {
+    assert.deepEqual(await b.post('session', {}, headers), { user })
+    assert.equal((await b.post('playlists', {}, headers)).playlists[0].id, 7)
+  }
+})
+
+test('扫码前只允许轮询，授权后返回精简资料，退出时清理浏览器凭证', async () => {
+  const b = browser()
+  const approve = b.api.login_qr_check
+  assert.deepEqual(await b.post('qr'), { image })
+  for (const code of [801, 802]) {
+    b.api.login_qr_check = () => ok({ code })
+    assert.deepEqual(await b.post('check'), { code })
+    await b.deny('playlists')
+    await b.deny('create', { name: '新歌单', privacy: 10 })
+    await b.deny('add', { id: 89, ids: [1] })
+  }
+  assert.deepEqual(b.writes, [])
+  b.api.login_qr_check = approve
+  assert.deepEqual(await b.post('check'), { code: 803, user })
+  assert.deepEqual(await b.post('session'), { user })
+  assert.equal((await b.post('playlists')).playlists[0].id, 7)
+  await b.post('logout')
+  assert.deepEqual(await b.post('session'), { user: null })
+  await b.deny('playlists')
+})
+
+test('过期二维码及缺少上游登录凭证的扫码结果都不能建立会话', async () => {
+  const b = browser()
+  await b.post('qr')
+  b.api.login_qr_check = () => ok({ code: 800 })
+  assert.deepEqual(await b.post('check'), { code: 800 })
+  await b.deny('playlists')
+  await b.post('qr')
+  b.api.login_qr_check = () => ok({ code: 803 })
+  await b.deny('check', {}, {}, 502)
+  await b.deny('playlists')
+})
+
+test('密文被改动、旧私测凭证、跨标签页、账号不匹配均不得写入', async () => {
+  const b = browser()
+  await b.login()
+  const original = b.token()
+  const mid = Math.floor(original.length / 2)
+  const changed =
+    original.slice(0, mid) +
+    (original[mid] === 'a' ? 'b' : 'a') +
+    original.slice(mid + 1)
+  const create = { name: '新歌单', privacy: 10 }
+  for (const headers of [
+    { 'X-Studio-Session': changed },
+    { 'X-Studio-Tab': randomUUID() },
+    { 'X-Studio-Session': null, Cookie: '__Host-shiyin=' + original },
+    { 'X-Studio-User': null },
+    { 'X-Studio-User': '43' },
+    { Origin: 'https://other.example' },
+  ]) {
+    await b.deny('create', create, headers)
+  }
+  assert.deepEqual(b.writes, [])
+  assert.deepEqual(await b.post('session'), { user })
+})
+
+test('同一浏览器两个用户并行扫码，读取、写入与退出互不影响', async () => {
+  const other = { id: 43, name: '另一个用户', avatar: '' }
+  const a = browser()
+  const b = browser(a.env, other)
+  await Promise.all([a.login(), b.login()])
+  assert.notEqual(a.token(), b.token())
+  assert.deepEqual(await a.post('session'), { user })
+  assert.deepEqual(await b.post('session'), { user: other })
+  await Promise.all([a.post('playlists'), b.post('playlists')])
+  const plan = { name: '我的扩展歌单', privacy: 10 }
+  await a.deny('create', plan, { 'X-Studio-Session': b.token() }, 401)
+  await a.deny('create', plan, { 'X-Studio-User': '43' }, 409)
+  await b.deny('create', plan, { 'X-Studio-User': '42' }, 409)
+  await a.post('create', plan)
+  const batch = { id: 89, ids: [1, 2] }
+  await b.deny('add', batch, {}, 403)
+  await a.post('add', batch)
+  assert.deepEqual(a.writes, [plan, { op: 'add', pid: 89, tracks: '1,2' }])
+  assert.deepEqual(b.writes, [])
+  await a.post('logout')
+  assert.equal(a.token(), '')
+  assert.notEqual(b.token(), '')
+  await a.deny('playlists', {}, {}, 401)
+  assert.deepEqual(await b.post('session'), { user: other })
+  await b.post('create', plan)
+  assert.deepEqual(b.writes, [plan])
+  await b.post('logout')
+  assert.equal(b.token(), '')
+})
+
+test('只允许向本次会话创建的新歌单追加，每次最多 100 首', async () => {
+  const b = browser()
+  await b.login()
+  const create = { name: '扩展歌单', privacy: 10 }
+  const batch = { id: 89, ids: [5, 7] }
+  await b.deny('create', { ...create, privacy: 20 })
+  await b.deny('add', batch)
+  assert.equal((await b.post('create', create)).id, 89)
+  await b.deny('add', { id: 7, ids: [5] })
+  await b.deny('add', {
+    id: 89,
+    ids: Array.from({ length: 101 }, (_, i) => i + 1),
+  })
+  await b.deny('delete', batch)
+  await b.deny('del', batch)
+  await b.post('add', batch)
+  assert.deepEqual(b.writes, [create, { op: 'add', pid: 89, tracks: '5,7' }])
+  const other = browser(b.env)
+  await other.login()
+  await other.deny('add', batch)
+  assert.deepEqual(other.writes, [])
+})
+
+test('密钥轮换后，旧会话不再能调用账号接口', async () => {
+  const b = browser()
+  await b.login()
+  b.env.SESSION_KEY = randomBytes(32).toString('hex')
+  await b.deny('playlists', {}, {}, 401)
+})
+
+test('静置满 15 分钟后过期，有效访问刷新各自的空闲期限', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const a = browser()
+  const b = browser(a.env)
+  await Promise.all([a.login(), b.login()])
+  now += 15 * 60 * 1000 - 1000
+  await a.post('playlists')
+  now += 1000
+  await b.deny('playlists', {}, {}, 401)
+  await a.post('playlists')
+  now += 15 * 60 * 1000
+  await a.deny('create', { name: '新歌单', privacy: 10 }, {}, 401)
+  assert.deepEqual(a.writes, [])
+})
+
+test('即使持续访问，扫码登录满 2 小时后也不能读写', async (t) => {
+  const start = Date.now()
+  let now = start
+  t.mock.method(Date, 'now', () => now)
+  const b = browser()
+  await b.login()
+  for (let minute = 10; minute < 120; minute += 10) {
+    now = start + minute * 60000
+    await b.post('playlists')
+  }
+  now = start + 120 * 60000 - 1000
+  await b.post('playlists')
+  now += 1000
+  await b.deny('playlists', {}, {}, 401)
+  await b.deny('create', { name: '新歌单', privacy: 10 }, {}, 401)
+  assert.deepEqual(b.writes, [])
+})
+
+test('上游错误不会泄漏身份凭证', async () => {
+  const b = browser()
+  await b.login()
+  b.api.user_playlist = () => {
+    throw new Error('MUSIC_U=login-secret; __csrf=csrf-secret')
+  }
+  await b.deny('playlists', {}, {}, 502)
+})
+
+test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览器与上游凭证', async (t) => {
+  // The transport is mocked before the first request. No account, network
+  // connection, real authentication material or external write is needed.
+  const env = { SESSION_KEY: randomBytes(32).toString('hex') }
+  const tab = randomUUID()
+  const calls = []
+  const fake = new Map([
+    ['https://interface.music.163.com/eapi/login/qrcode/unikey', { code: 200, unikey: 'fake-key' }],
+    ['https://interface.music.163.com/eapi/login/qrcode/client/login', { code: 803 }],
+    ['https://music.163.com/weapi/w/nuser/account/get', {
+      code: 200, profile: { userId: 42, nickname: '测试用户', phone: 'not-for-client' },
+    }],
+    ['https://music.163.com/weapi/user/playlist', { code: 200, playlist: [] }],
+    ['https://music.163.com/weapi/playlist/create', { code: 200, id: 50 }],
+    ['https://interface.music.163.com/eapi/playlist/manipulate/tracks', { code: 200 }],
+  ])
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.method, 'POST')
+    assert.equal(options.redirect, 'error')
+    const headers = new Headers(options.headers)
+    assert.equal(headers.has('x-studio-session'), false)
+    assert.equal(headers.has('x-studio-user'), false)
+    assert.equal(headers.has('x-studio-tab'), false)
+    assert.equal(headers.has('cf-connecting-ip'), false)
+    assert.equal(headers.has('origin'), false)
+    assert.doesNotMatch(headers.get('cookie'), /unrelated/)
+    if (calls.length >= 2) assert.match(headers.get('cookie'), /MUSIC_U=fake-login/)
+    const data = fake.get(url)
+    assert.ok(data)
+    calls.push(url)
+    const res = Response.json(data)
+    if (data.code === 803) {
+      res.headers.append('Set-Cookie', 'MUSIC_U=fake-login; HttpOnly; Path=/')
+      res.headers.append('Set-Cookie', 'unrelated=fake-extra; Path=/')
+    }
+    return res
+  })
+  let session = ''
+  async function invoke(action, input = {}) {
+    const headers = new Headers({
+      'Content-Type': 'application/json',
+      'Origin': origin,
+      'X-Studio-Tab': tab,
+      'X-Studio-User': '42',
+      'CF-Connecting-IP': '192.0.2.3',
+    })
+    if (session) headers.set('X-Studio-Session', session)
+    const res = await worker.fetch(new Request(server + '/api/' + action, {
+      method: 'POST', headers, body: JSON.stringify(input),
+    }), env)
+    assert.equal(res.status, 200)
+    session = res.headers.get('x-studio-session')
+    assert.ok(session)
+    const data = await res.json()
+    assert.doesNotMatch(JSON.stringify([data, ...res.headers]), /fake-login|fake-extra|not-for-client/)
+    return data
+  }
+  assert.match((await invoke('qr')).image, /^data:image\/svg\+xml;base64,/)
+  assert.deepEqual(await invoke('check'), { code: 803, user })
+  assert.deepEqual(await invoke('playlists'), { playlists: [] })
+  assert.deepEqual(await invoke('create', { name: '测试歌单', privacy: 10 }), { id: 50 })
+  assert.deepEqual(await invoke('add', { id: 50, ids: [1, 5] }), {})
+  assert.deepEqual(await invoke('logout'), {})
+  assert.equal(session, 'clear')
+  assert.deepEqual(calls, [...fake.keys()])
+})

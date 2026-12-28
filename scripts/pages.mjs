@@ -1,0 +1,47 @@
+import { mkdir, copyFile, readFile, writeFile, readdir } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { API_ORIGIN } from '../web/endpoint.mjs'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const out = join(root, 'dist', 'pages')
+const online = [
+  'entry.mjs', 'endpoint.mjs', 'expand.mjs', 'icons.mjs', 'index.html',
+  'logo.svg', 'picker.mjs', 'preview.mjs', 'record.svg', 'selection.mjs',
+  'studio.css', 'studio.mjs', 'ui.mjs',
+]
+const offline = [
+  'covers.png', 'demo.mjs', 'example.library.json', 'expand.mjs', 'icons.mjs',
+  'index.html', 'library.mjs', 'logo.svg', 'pages.mjs', 'preview.mjs',
+  'record.svg', 'studio.css', 'studio.mjs', 'ui.mjs',
+]
+const worker = /^https:\/\/shiyin-playlist\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/
+const origin = process.argv[2] ?? API_ORIGIN
+if (!worker.test(origin) || origin.includes('.example.')) {
+  throw new Error('请指定自己已部署的 shiyin-playlist Worker 的 HTTPS 来源。')
+}
+const html = await readFile(join(root, 'web', 'index.html'), 'utf8')
+if (!html.includes("connect-src 'none';")) throw new Error('请检查网页的连接来源限制。')
+await mkdir(join(out, 'offline'), { recursive: true })
+for (const [folder, names, destination] of [['web', online, out], ['docs', offline, join(out, 'offline')]]) {
+  const allowed = new Set(names)
+  if (destination === out) {
+    allowed.add('.nojekyll')
+    allowed.add('offline')
+  }
+  for (const entry of await readdir(destination, { withFileTypes: true })) {
+    if (!allowed.has(entry.name) || entry.isSymbolicLink()) throw new Error('构建目录内存在非发布文件，已中止。')
+  }
+  for (const name of names) {
+    const target = join(destination, name)
+    if (destination === out && name === 'endpoint.mjs') {
+      await writeFile(target, 'export const API_ORIGIN = ' + JSON.stringify(origin) + '\n')
+    } else if (destination === out && name === 'index.html') {
+      await writeFile(target, html.replace("connect-src 'none';", 'connect-src ' + origin + ';'))
+    } else {
+      await copyFile(join(root, folder, name), target)
+    }
+  }
+}
+await writeFile(join(out, '.nojekyll'), '')
+console.log('Pages ready in dist/pages. Public API origin:', origin)

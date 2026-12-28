@@ -1,0 +1,402 @@
+// Anonymous visitors can start a QR flow. Only a completed NetEase login
+// authorizes playlist operations. The frontend keeps an encrypted session
+// envelope in tab memory and sends it explicitly; no browser cookies are used.
+import { allowRequest } from './traffic.mjs'
+
+export const pagesOrigin = 'https://gnchuhuda.github.io'
+
+class Failure extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+function check(value, status = 400, message = '请求内容有误，请重试') {
+  if (!value) throw new Failure(status, message)
+  return value
+}
+function validId(n) {
+  return (
+    (typeof n === 'string' || typeof n === 'number') &&
+    /^[1-9]\d*$/.test(n) &&
+    Number.isSafeInteger(Number(n))
+  )
+}
+const verified = (x, message = '网易云暂未返回完整数据，请稍后再试') =>
+  check(x, 502, message)
+const encoder = new TextEncoder()
+const expired = '会话已失效，请重新扫码'
+const ttl = 900
+const random = (n) => crypto.getRandomValues(new Uint8Array(n))
+
+function answer(data, status = 200, envelope) {
+  const headers = new Headers({
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'private, no-store, max-age=0',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'x-robots-tag': 'noindex, nofollow',
+  })
+  if (envelope) headers.set('X-Studio-Session', envelope)
+  return new Response(JSON.stringify(data), { status, headers })
+}
+
+async function sessionTools(secret, tab, origin) {
+  check(
+    typeof secret === 'string' && /^[0-9a-f]{64}$/i.test(secret),
+    503,
+    '服务未就绪，暂不能登录',
+  )
+  const key = await crypto.subtle.importKey(
+    'raw',
+    Uint8Array.from(secret.match(/../g), (s) => parseInt(s, 16)),
+    'AES-GCM',
+    false,
+    ['encrypt', 'decrypt'],
+  )
+  const params = (iv) => ({
+    name: 'AES-GCM',
+    iv,
+    additionalData: encoder.encode(
+      JSON.stringify(['shiyin-worker-v1', pagesOrigin, origin, tab]),
+    ),
+  })
+  return {
+    async read(encoded) {
+      try {
+        if (!encoded || !/^[\w-]{36,3900}$/.test(encoded)) return null
+        const bytes = Uint8Array.from(
+          atob(encoded.replace(/-/g, '+').replace(/_/g, '/')),
+          (s) => s.charCodeAt(0),
+        )
+        const data = await crypto.subtle.decrypt(
+          params(bytes.slice(0, 12)),
+          key,
+          bytes.slice(12),
+        )
+        const state = JSON.parse(new TextDecoder().decode(data))
+        return state.exp > Date.now() && state.end > Date.now() ? state : null
+      } catch {
+        return null
+      }
+    },
+    async reply(data, state) {
+      const remaining = Math.min(
+        ttl,
+        Math.floor((state.end - Date.now()) / 1000),
+      )
+      check(remaining > 0, 401, expired)
+      state.exp = Date.now() + remaining * 1000
+      const iv = random(12)
+      const bytes = await crypto.subtle.encrypt(
+        params(iv),
+        key,
+        encoder.encode(JSON.stringify(state)),
+      )
+      verified(bytes.byteLength < 2830, '登录信息过长，请重新扫码')
+      const sealed = btoa(String.fromCharCode(...iv, ...new Uint8Array(bytes)))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '')
+      return answer(data, 200, sealed)
+    },
+  }
+}
+
+// Only a minimal, separate NetEase cookie jar goes upstream. No app headers,
+// owner identifiers, end-user IPs or browser cookies are forwarded by the app.
+function merge(jar, lines) {
+  for (const line of lines || []) {
+    const match = /^(MUSIC_U|__csrf|MUSIC_A)=([^;]*)/i.exec(line)
+    if (!match) continue
+    if (!match[2]) delete jar[match[1]]
+    else jar[match[1]] = decodeURIComponent(match[2])
+  }
+}
+
+async function call(api, name, jar, input = {}) {
+  const res = await api[name]({ ...input, cookie: { ...jar } })
+  const data = res?.body?.body || res?.body
+  const code = Number(data?.code ?? data?.data?.code ?? res?.status)
+  if ([301, 401].includes(code)) throw new Failure(401, expired)
+  if ([429, 509].includes(code))
+    throw new Failure(429, '请求过于频繁，请稍后再试')
+  if (name === 'album' && code === 404) throw new Failure(404, '专辑不可用')
+  if (name === 'login_qr_check') {
+    verified(
+      [800, 801, 802, 803].includes(code),
+      '查询扫码状态失败，请刷新二维码',
+    )
+  } else {
+    verified(
+      res?.status === 200 &&
+        data &&
+        code === 200 &&
+        (name !== 'playlist_tracks' || Number(data.code) === 200),
+      {
+        400: '网易云未接受此次操作，请检查输入',
+        403: '网易云拒绝了访问，请检查账号和歌单权限',
+        512: '歌曲未全部写入，请检查新歌单',
+      }[code] || '网易云请求未成功，请稍后再试',
+    )
+  }
+  merge(jar, res.cookie)
+  return data
+}
+
+function cover(value) {
+  try {
+    const url = new URL(value)
+    if (
+      url.hostname.endsWith('.music.126.net') &&
+      ['http:', 'https:'].includes(url.protocol)
+    )
+      return 'https://' + url.hostname + url.pathname
+  } catch {}
+  return ''
+}
+
+function song(s, album) {
+  const a = s.al || s.album || album
+  return {
+    id: s.id,
+    name: s.name || '未知歌曲',
+    artist: (s.ar || s.artists || []).map((x) => x.name).join(' / '),
+    albumId: a?.id || null,
+    album: a?.name || '',
+    cover: cover(a?.picUrl || album?.picUrl),
+  }
+}
+
+async function playlists(get, uid) {
+  let offset = 0
+  const lists = new Map()
+  while (true) {
+    const data = await get('user_playlist', { uid, offset, limit: 100 })
+    verified(Array.isArray(data.playlist))
+    const previous = lists.size
+    for (const p of data.playlist)
+      if (validId(p?.id))
+        lists.set(p.id, {
+          id: p.id,
+          name: p.name,
+          cover: cover(p.coverImgUrl),
+          count: p.trackCount || 0,
+          private: Number(p.privacy) === 10,
+          owned: Number(p.userId ?? p.creator?.userId) === Number(uid),
+        })
+    if (!data.more) return { playlists: [...lists.values()] }
+    verified(lists.size > previous, '歌单列表已变化，请刷新重试')
+    offset += data.playlist.length
+  }
+}
+
+async function tracks(get, { id, offset = 0, limit = 500 }) {
+  check(
+    validId(id) &&
+      Number.isSafeInteger(offset) &&
+      offset >= 0 &&
+      Number.isInteger(limit) &&
+      limit > 0 &&
+      limit <= 500,
+  )
+  const { playlist } = await get('playlist_detail', { id })
+  verified(Array.isArray(playlist?.trackIds))
+  const total = playlist.trackIds.length
+  const nextOffset = Math.min(total, offset + limit)
+  const ids = playlist.trackIds
+    .slice(offset, nextOffset)
+    .map((x) => x?.id)
+    .filter(validId)
+  if (!ids.length) return { songs: [], total, nextOffset }
+  const data = await get('song_detail', { ids: ids.join(',') })
+  verified(Array.isArray(data.songs))
+  const map = new Map(data.songs.filter(Boolean).map((s) => [Number(s.id), s]))
+  return {
+    songs: ids
+      .map((i) => map.get(Number(i)))
+      .filter(Boolean)
+      .map((s) => song(s)),
+    total,
+    nextOffset,
+  }
+}
+
+async function readInput(req) {
+  const size = 16384
+  check(req.body && Number(req.headers.get('content-length') || 0) < size, 413)
+  const bytes = new Uint8Array(size)
+  const reader = req.body.getReader()
+  let used = 0
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (used + value.length >= size) {
+        reader.cancel().catch(() => {})
+        throw new Failure(413, '请求内容过长')
+      }
+      bytes.set(value, used)
+      used += value.length
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  let input
+  try {
+    input = JSON.parse(new TextDecoder().decode(bytes.subarray(0, used)))
+  } catch {
+    throw new Failure(400, '请求格式不正确')
+  }
+  check(input && typeof input === 'object' && !Array.isArray(input))
+  return input
+}
+
+export async function handleApi(req, env, api) {
+  try {
+    const url = new URL(req.url)
+    const h = req.headers
+    const tab = h.get('x-studio-tab')
+    check(
+      req.method === 'POST' &&
+        h.get('origin') === pagesOrigin &&
+        !url.search &&
+        /^application\/json(?:;|$)/i.test(h.get('content-type')) &&
+        /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(tab),
+      403,
+      '请从本站重新打开页面',
+    )
+    const method = url.pathname.slice(5)
+    const input = await readInput(req)
+    if (method === 'logout') return answer({}, 200, 'clear')
+    check(
+      await allowRequest(method, h, tab),
+      429,
+      '请求过于频繁，请稍等一分钟再试',
+    )
+    const tools = await sessionTools(env.SESSION_KEY, tab, url.origin)
+    const state = await tools.read(h.get('x-studio-session'))
+    if (method === 'session')
+      return state?.user
+        ? await tools.reply({ user: state.user }, state)
+        : answer({ user: null }, 200, state?.key ? undefined : 'clear')
+    if (method === 'qr') {
+      const cookie = {
+        deviceId: Array.from(random(26), (x) =>
+          x.toString(16).padStart(2, '0'),
+        ).join(''),
+      }
+      const key = verified(
+        (await call(api, 'login_qr_key', cookie)).data?.unikey,
+        '网易云未能生成登录码，请稍后再试',
+      )
+      const qr = await call(api, 'login_qr_create', cookie, {
+        key,
+        qrimg: true,
+      })
+      const image = verified(qr.data?.qrimg)
+      return await tools.reply(
+        { image },
+        { cookie, key, end: Date.now() + 3 * 60000 },
+      )
+    }
+    if (method === 'check') {
+      if (!state?.key) return answer({ code: 800 }, 200, 'clear')
+      const { key, cookie } = state
+      const code = Number(
+        (await call(api, 'login_qr_check', cookie, { key })).code,
+      )
+      if (code === 800) return answer({ code }, 200, 'clear')
+      if (code !== 803) return await tools.reply({ code }, state)
+      verified(cookie.MUSIC_U, '登录未完成，请重新扫码')
+      delete cookie.MUSIC_A
+      const { data } = await call(api, 'login_status', cookie)
+      const profile = data?.profile
+      verified(validId(profile?.userId), '无法获取登录信息，请重新扫码')
+      const user = {
+        id: profile.userId,
+        name: String(profile.nickname || '网易云用户').slice(0, 80),
+        avatar: cover(profile.avatarUrl),
+      }
+      return await tools.reply(
+        { code, user },
+        { user, cookie, end: Date.now() + 7200000 },
+      )
+    }
+    check(state?.user && state.cookie.MUSIC_U, 401, expired)
+    check(
+      h.get('x-studio-user') === String(state.user.id),
+      409,
+      '账号已切换，请重新扫码',
+    )
+    const { id, ids, name, privacy } = input
+    const get = (key, params) => call(api, key, state.cookie, params)
+    let result
+    switch (method) {
+      case 'playlists':
+        result = await playlists(get, state.user.id)
+        break
+      case 'tracks':
+        result = await tracks(get, input)
+        break
+      case 'album': {
+        check(validId(id))
+        const { album, songs } = await get('album', { id })
+        verified(Array.isArray(songs))
+        result = { songs: songs.map((s) => song(s, album)) }
+        break
+      }
+      case 'create': {
+        check(
+          typeof name === 'string' &&
+            name.trim().length &&
+            [...name.trim()].length <= 40 &&
+            [0, 10].includes(privacy),
+        )
+        const created = await get('playlist_create', {
+          name: name.trim(),
+          privacy,
+        })
+        const target = created.id || created.playlist?.id
+        verified(
+          validId(target),
+          '未收到歌单编号，请先检查网易云音乐，避免重复创建',
+        )
+        state.target = Number(target)
+        result = { id: target }
+        break
+      }
+      case 'add':
+        check(
+          validId(id) && Number(id) === state.target,
+          403,
+          '只能向当前会话刚创建的歌单添加曲目',
+        )
+        check(
+          Array.isArray(ids) &&
+            ids.length > 0 &&
+            ids.length <= 100 &&
+            ids.every(validId),
+        )
+        await get('playlist_tracks', {
+          op: 'add',
+          pid: id,
+          tracks: ids.join(','),
+        })
+        result = {}
+        break
+      default:
+        throw new Failure(404, '找不到所需功能')
+    }
+    return await tools.reply(result, state)
+  } catch (error) {
+    // Avoid logging rejected upstream responses, headers, user data or credentials.
+    if (error instanceof Failure)
+      return answer(
+        { message: error.message },
+        error.status,
+        [401, 409].includes(error.status) ? 'clear' : undefined,
+      )
+    return answer({ message: '暂时无法连接网易云音乐，请稍后再试。' }, 502)
+  }
+}

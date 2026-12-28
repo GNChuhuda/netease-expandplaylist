@@ -10,7 +10,7 @@ export function openLocal() {
     '用网易云账号扩展歌单',
     `
     <div class="tips">
-      <p>扫码和写入由电脑上的本机版完成。公开网页不会接收登录凭证或访问你的网易云账号。</p>
+      <p>离线版只在浏览器里处理曲库。你可以使用电脑上的本机版，或前往<a class="link" href="../">网页扫码版</a>，由云端临时处理网易云登录凭证。</p>
       <h3>已经启动本机版</h3>
       <p><a class="link" target="_blank" rel="noopener noreferrer" href="http://127.0.0.1:3789/">打开本机版扫码登录 ${icon(
         'external',
