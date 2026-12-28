@@ -157,7 +157,7 @@ test('预检仅允许指定 Pages 来源、POST 和四个请求头，不发送�
   }
   for (const name of [
     'qr', 'check', 'playlists', 'tracks', 'album', 'create', 'add', 'logout', 'session',
-    'similar', 'popular', 'related',
+    'similar', 'popular', 'related', 'exclusions',
   ]) {
     const res = await preflight({}, '/api/' + name)
     assert.equal(res.status, 204)
@@ -545,6 +545,135 @@ test('推荐和公开歌单共用短时限流，原歌单与退出不受影响',
   await b.post('logout')
 })
 
+test('排除项仅允许一个指定范围，用户与标签页绑定，不能代查其他账号', async () => {
+  const a = browser()
+  const b = browser(a.env, { ...user, id: 43 })
+  const payload = { scope: 'likes' }
+  let reads = 0
+  const likes = ({ uid, cookie }) => {
+    reads++
+    assert.equal(cookie.MUSIC_U, 'login-secret-' + uid)
+    return ok({ ids: [uid + 5, String(uid), uid], checkPoint: 'secret-time' })
+  }
+  a.api.likelist = b.api.likelist = likes
+  await a.deny('exclusions', payload, {}, 401)
+  await Promise.all([a.login(), b.login()])
+  for (const body of [
+    {}, { scope: ['likes'] }, { scope: 'all' }, { ...payload, uid: 42 },
+    { scope: 'listening', uid: 43 }, { scope: 'albums', offset: 100 },
+  ]) await a.deny('exclusions', body, {}, 400)
+  await a.deny('exclusions', payload, { 'X-Studio-User': '43' }, 409)
+  await a.deny('exclusions', payload, { 'X-Studio-Session': b.token() }, 401)
+  assert.equal(reads, 0)
+  const results = await Promise.all([a.post('exclusions', payload), b.post('exclusions', payload)])
+  assert.deepEqual(results, [42, 43].map(id => ({
+    songIds: [id, id + 5], artistIds: [], albumIds: [], partial: false,
+  })))
+  assert.equal(reads, 2)
+  await a.post('logout')
+  await a.deny('exclusions', payload, {}, 401)
+  assert.deepEqual((await b.post('exclusions', payload)).songIds, [43, 48])
+  assert.equal(reads, 3)
+})
+
+test('听歌记录只返回排序后的歌曲与歌手 ID，不暴露原始排序、次数、时间或其他信息', async () => {
+  const b = browser()
+  await b.login()
+  b.api.record_recent_song = ({ limit, cookie }) => {
+    assert.equal(limit, 100)
+    assert.equal(cookie.MUSIC_U, 'login-secret-42')
+    return ok({ data: { list: [
+      { resourceId: '8', playTime: 98, data: { name: 'private', ar: [{ id: 4 }, { id: '3' }] } },
+      { data: { id: 7, artists: [{ id: 4 }] } },
+    ] } })
+  }
+  b.api.user_record = ({ uid, type, cookie }) => {
+    assert.deepEqual([uid, type, cookie.MUSIC_U], [42, 0, 'login-secret-42'])
+    return ok({ allData: [
+      { playCount: 9, score: 13, song: { id: 5, artists: [{ id: 1, name: 'private' }] } },
+      { song: { id: 7, ar: [{ id: '4' }] } },
+    ] })
+  }
+  assert.deepEqual(await b.post('exclusions', { scope: 'listening' }), {
+    songIds: [5, 7, 8], artistIds: [1, 3, 4], albumIds: [], partial: false,
+  })
+  assert.deepEqual(b.writes, [])
+})
+
+test('听歌记录部分缺失会提示，全部不可读时报错，会话失效或限流时停止查询', async () => {
+  const b = browser()
+  await b.login()
+  const payload = { scope: 'listening' }
+  let rankReads = 0
+  b.api.user_record = () => {
+    rankReads++
+    return ok({ allData: [{ song: { id: 12, ar: [{ id: 20 }] } }] })
+  }
+  for (const [code, status] of [[301, 401], [401, 401], [509, 429], [429, 429]]) {
+    b.api.record_recent_song = () => ok({ code })
+    await b.deny('exclusions', payload, {}, status)
+  }
+  assert.equal(rankReads, 0)
+  b.api.record_recent_song = () => { throw new Error('MUSIC_U=login-secret') }
+  assert.deepEqual(await b.post('exclusions', payload), {
+    songIds: [12], artistIds: [20], albumIds: [], partial: true,
+  })
+  b.api.user_record = () => ok({ allData: null })
+  await b.deny('exclusions', payload, {}, 502)
+  b.api.record_recent_song = () => ok({ data: { list: [{ resourceId: 30 }] } })
+  assert.deepEqual(await b.post('exclusions', payload), {
+    songIds: [30], artistIds: [], albumIds: [], partial: true,
+  })
+  b.api.user_record = () => ok({ code: 429 })
+  await b.deny('exclusions', payload, {}, 429)
+})
+
+test('收藏专辑按实际页长翻页，去重并只返回 ID，重复页或截断会标记不完整', async () => {
+  const b = browser()
+  await b.login()
+  const payload = { scope: 'albums' }
+  const offsets = []
+  b.api.album_sublist = ({ offset, limit, cookie }) => {
+    assert.equal(cookie.MUSIC_U, 'login-secret-42')
+    assert.equal(limit, 100)
+    offsets.push(offset)
+    return ok(offset === 0
+      ? { data: [{ id: 9, name: 'private' }, { id: '8' }], hasMore: true }
+      : { data: [{ id: 8 }, { id: 4 }], hasMore: false })
+  }
+  assert.deepEqual(await b.post('exclusions', payload), {
+    songIds: [], artistIds: [], albumIds: [4, 8, 9], partial: false,
+  })
+  assert.deepEqual(offsets, [0, 2])
+  b.api.album_sublist = () => ok({ data: [{ id: 1 }], more: true })
+  assert.equal((await b.post('exclusions', payload)).partial, true)
+  b.api.album_sublist = ({ offset }) => ok({ data: [{ id: offset + 1 }], count: 10000 })
+  const truncated = await b.post('exclusions', payload)
+  assert.equal(truncated.partial, true)
+  assert.equal(truncated.albumIds.length, 10)
+  b.api.album_sublist = () => ok({ data: null })
+  await b.deny('exclusions', payload, {}, 502)
+})
+
+test('排除项拒绝异常 ID，区分空列表与失败，读取限流不占用其他功能额度', async (t) => {
+  t.mock.method(Date, 'now', () => 720000)
+  const b = browser()
+  await b.login()
+  const payload = { scope: 'likes' }
+  b.api.likelist = () => ok({ ids: [0, -1, '0003', true, [4], 1.5, '9007199254740992', '7'] })
+  assert.deepEqual(await b.post('exclusions', payload), {
+    songIds: [7], artistIds: [], albumIds: [], partial: true,
+  })
+  b.api.likelist = () => ok({})
+  await b.deny('exclusions', payload, {}, 502)
+  b.api.likelist = () => ok({ ids: [] })
+  for (let i = 0; i < 10; i++)
+    assert.equal((await b.post('exclusions', payload)).partial, false)
+  await b.deny('exclusions', { scope: 'albums' }, {}, 429)
+  assert.equal((await b.post('playlists')).playlists[0].id, 7)
+  await b.post('logout')
+})
+
 test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览器与上游凭证', async (t) => {
   // The transport is mocked before the first request. No account, network
   // connection, real authentication material or external write is needed.
@@ -561,6 +690,10 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
     ['https://music.163.com/weapi/v1/discovery/simiSong', { code: 200, songs: [] }],
     ['https://music.163.com/weapi/discovery/simiPlaylist', { code: 200, playlists: [] }],
     ['https://music.163.com/weapi/artist/top/song', { code: 200, songs: [] }],
+    ['https://music.163.com/weapi/play-record/song/list', { code: 200, data: { list: [] } }],
+    ['https://music.163.com/weapi/v1/play/record', { code: 200, allData: [] }],
+    ['https://interface.music.163.com/eapi/song/like/get', { code: 200, ids: [] }],
+    ['https://music.163.com/weapi/album/sublist', { code: 200, data: [] }],
     ['https://music.163.com/weapi/playlist/create', { code: 200, id: 50 }],
     ['https://interface.music.163.com/eapi/playlist/manipulate/tracks', { code: 200 }],
   ])
@@ -613,6 +746,11 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
   assert.deepEqual(await invoke('similar', { id: 30 }), { songs: [] })
   assert.deepEqual(await invoke('related', { id: 30 }), { playlists: [] })
   assert.deepEqual(await invoke('popular', { id: 25 }), { songs: [] })
+  for (const scope of ['listening', 'likes', 'albums']) {
+    assert.deepEqual(await invoke('exclusions', { scope }), {
+      songIds: [], artistIds: [], albumIds: [], partial: false,
+    })
+  }
   assert.deepEqual(await invoke('create', { name: '测试歌单', privacy: 10 }), { id: 50 })
   assert.deepEqual(await invoke('add', { id: 50, ids: [1, 5] }), {})
   assert.deepEqual(await invoke('logout'), {})

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chooseSeeds, rankRecommendations, baselineRecommendations } from '../web/recommend.mjs'
+import { chooseSeeds, rankRecommendations, baselineRecommendations, isExcluded } from '../web/recommend.mjs'
 
 function song(id, artist = id, albumId = id, name = '歌曲' + id) {
   return {
@@ -147,4 +147,72 @@ test('只有歌曲和歌手 ID 时仍能去重、限制歌手数和识别原歌�
   const evidence = [similar(1, ...tracks)]
   const options = { originals: [minimal(1, 1)], onlyNewArtists: true }
   assert.deepEqual(ids(rank(evidence, options)), [3, 4, 5])
+})
+
+test('未设置或清空账号偏好时，推荐和基线排序、分数、理由保持一致', () => {
+  const evidence = [similar(1, { id: 10 }, song(11), song(12, 2))]
+  const options = { originals, evidence }
+  const exclusions = { songIds: [], artistIds: new Set(), albumIds: [], requireArtist: false }
+  assert.equal(isExcluded({ id: 10 }), false)
+  assert.equal(isExcluded({ id: 10 }, exclusions), false)
+  assert.deepEqual(rank(evidence, { exclusions }), rank(evidence))
+  assert.deepEqual(baselineRecommendations({ ...options, exclusions }), baselineRecommendations(options))
+})
+
+test('选中后可复核歌曲、专辑与全部合作歌手，兼容数组、Set 和数值字符串', () => {
+  const duet = song('40', 50, '60')
+  duet.artists.push({ id: '51' })
+  assert.equal(isExcluded(duet, { songIds: [40] }), true)
+  assert.equal(isExcluded(duet, { albumIds: new Set([60]) }), true)
+  assert.equal(isExcluded(duet, { artistIds: ['50'] }), true)
+  const preferences = { artistIds: new Set([51]) }
+  assert.equal(isExcluded(duet, preferences), true)
+  preferences.artistIds.clear()
+  assert.equal(isExcluded(duet, preferences), false)
+  assert.equal(isExcluded(duet, { songIds: [50], artistIds: [60], albumIds: [40] }), false)
+})
+
+test('仅对启用的维度严格核对 ID，缺失或不完整的合作歌手资料不会被名称推断放行', () => {
+  const unknown = { id: 10, artist: '歌手1', album: '某专辑' }
+  assert.equal(isExcluded(unknown, { songIds: [9] }), false)
+  for (const exclusions of [{ artistIds: [9] }, { requireArtist: true }]) {
+    assert.equal(isExcluded(unknown, exclusions), true)
+    assert.equal(isExcluded({ ...unknown, artists: [] }, exclusions), true)
+    assert.equal(isExcluded({ ...unknown, artists: [{ id: 5 }, { name: '歌手2' }] }, exclusions), true)
+    assert.equal(isExcluded({ ...unknown, artists: [{ id: 5 }] }, exclusions), false)
+  }
+  for (const exclusions of [{ albumIds: new Set([9]) }, { requireAlbum: true }]) {
+    assert.equal(isExcluded(unknown, exclusions), true)
+    assert.equal(isExcluded({ ...unknown, albumId: 0 }, exclusions), true)
+    assert.equal(isExcluded({ ...unknown, albumId: 5 }, exclusions), false)
+  }
+  const evidence = [similar(1, unknown, song(11, 1, null), song(12))]
+  assert.deepEqual(ids(rank(evidence, { exclusions: { requireArtist: true } })), [11, 12])
+  assert.deepEqual(ids(rank(evidence, { exclusions: { requireAlbum: true } })), [12])
+})
+
+test('账号偏好在两种排序占用歌手、专辑及结果名额前生效，保留原始来源名次', () => {
+  const duet = song(11, 70, 90)
+  duet.artists.push({ id: 80 })
+  const evidence = [similar(1, song(10, 70, 90), duet, song(12, 70, 91),
+    song(13, 70, 90), song(14, 70, 90), song(15, 70, 92), song(16))]
+  const exclusions = { songIds: [10], artistIds: new Set([80]), albumIds: [91] }
+  const options = { originals, evidence, exclusions, limit: 3, excludeAlbums: false }
+  const recommendations = rankRecommendations(options)
+  const baseline = baselineRecommendations(options)
+  assert.deepEqual(ids(recommendations), [13, 14, 15])
+  assert.deepEqual(ids(baseline.songs), [13, 14, 15])
+  assert.deepEqual(baseline.candidateIds, [13, 14, 15, 16])
+  assert.equal(baseline.songs[0].score, 1 / 64)
+  assert.equal(recommendations[0].score, 0.40 / Math.log2(2 + 3 / 4) + 0.15)
+})
+
+test('不同来源的同一首歌只要有一次命中屏蔽歌手，就不会被另一份资料重新推荐', () => {
+  const duet = song(10)
+  duet.artists.push({ id: 23 })
+  const evidence = [similar(1, song(10)), similar(2, song(11), duet)]
+  const exclusions = { artistIds: [23] }
+  assert.deepEqual(ids(rank(evidence, { exclusions })), [11])
+  assert.deepEqual(ids(rank([...evidence].reverse(), { exclusions })), [11])
+  assert.deepEqual(ids(rank(evidence)), [10, 11])
 })

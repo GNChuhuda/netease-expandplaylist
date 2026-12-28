@@ -13,6 +13,10 @@ const operations = {
   simi_song: require('./module/simi_song'),
   simi_playlist: require('./module/simi_playlist'),
   artist_top_song: require('./module/artist_top_song'),
+  record_recent_song: require('./module/record_recent_song'),
+  user_record: require('./module/user_record'),
+  likelist: require('./module/likelist'),
+  album_sublist: require('./module/album_sublist'),
   playlist_create: require('./module/playlist_create'),
   playlist_tracks: require('./module/playlist_tracks'),
 }

@@ -2,28 +2,11 @@
 // authorizes playlist operations. The frontend keeps an encrypted session
 // envelope in tab memory and sends it explicitly; no browser cookies are used.
 import { allowRequest } from './traffic.mjs'
+import { Failure, check, validId, verified } from './checks.mjs'
+import { exclusions } from './exclusions.mjs'
 
 export const pagesOrigin = 'https://gnchuhuda.github.io'
 
-class Failure extends Error {
-  constructor(status, message) {
-    super(message)
-    this.status = status
-  }
-}
-function check(value, status = 400, message = '请求内容有误，请重试') {
-  if (!value) throw new Failure(status, message)
-  return value
-}
-function validId(n) {
-  return (
-    (typeof n === 'string' || typeof n === 'number') &&
-    /^[1-9]\d*$/.test(n) &&
-    Number.isSafeInteger(Number(n))
-  )
-}
-const verified = (x, message = '网易云暂未返回完整数据，请稍后再试') =>
-  check(x, 502, message)
 const encoder = new TextEncoder()
 const expired = '会话已失效，请重新扫码'
 const ttl = 900
@@ -124,7 +107,7 @@ async function call(api, name, jar, input = {}) {
   // credentials to retry or treat this as expiration of their own session.
   if (jar === null && [301, 401, 403, 404].includes(code))
     throw new Failure(404, '该推荐来源暂不可用')
-  if ([301, 401].includes(code)) throw new Failure(401, expired)
+  if ([301, 401].includes(code) || (jar && res?.status === 401)) throw new Failure(401, expired)
   if (name === 'album' && code === 404) throw new Failure(404, '专辑不可用')
   if (name === 'login_qr_check') {
     verified(
@@ -334,11 +317,13 @@ export async function handleApi(req, env, api) {
     const method = url.pathname.slice(5)
     const input = await readInput(req)
     if (method === 'logout') return answer({}, 200, 'clear')
-    check(
-      await allowRequest(method, h, tab),
-      429,
-      '请求过于频繁，请稍等一分钟再试',
-    )
+    if (method === 'qr' || method === 'check') {
+      check(
+        await allowRequest(method, h, tab),
+        429,
+        '请求过于频繁，请稍等一分钟再试',
+      )
+    }
     const tools = await sessionTools(env.SESSION_KEY, tab, url.origin)
     const state = await tools.read(h.get('x-studio-session'))
     if (method === 'session')
@@ -412,6 +397,18 @@ export async function handleApi(req, env, api) {
     const get = (key, params) => call(api, key, state.cookie, params)
     let result
     switch (method) {
+      case 'exclusions':
+        check(
+          Object.keys(input).length === 1 &&
+            ['listening', 'likes', 'albums'].includes(input.scope),
+        )
+        check(
+          await allowRequest('exclusions', h, tab),
+          429,
+          '读取排除项过于频繁，请稍等一分钟再试',
+        )
+        result = await exclusions(get, state.user.id, input.scope)
+        break
       case 'playlists':
         result = await playlists(get, state.user.id)
         break

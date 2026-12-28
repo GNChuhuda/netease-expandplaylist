@@ -6,6 +6,7 @@ const budgets = new Map([
   ['qr', { instance: 600, ip: 18, tab: 6 }],
   ['check', { instance: 18000, ip: 450, tab: 45 }],
   ['discovery', { instance: 12000, ip: 900, tab: 90 }],
+  ['exclusions', { instance: 2400, ip: 180, tab: 12 }],
 ])
 let bucket
 
@@ -37,6 +38,7 @@ export async function allowRequest(method, headers, tab) {
       qr: 0,
       check: 0,
       discovery: 0,
+      exclusions: 0,
     }
   }
   const window = bucket

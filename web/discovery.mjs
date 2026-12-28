@@ -1,5 +1,5 @@
 import { readOriginals, throwIfAborted, wait } from './expand.mjs'
-import { chooseSeeds, rankRecommendations } from './recommend.mjs'
+import { chooseSeeds, isExcluded, rankRecommendations } from './recommend.mjs'
 import { evaluateCase, splitAlbums } from './evaluation.mjs'
 
 const valid = id => Number.isSafeInteger(Number(id)) && Number(id) > 0
@@ -133,14 +133,31 @@ export function createDiscovery(data) {
   const seen = new Set()
   const options = { exploration: 50, excludeAlbums: true, onlyNewArtists: false, limit: 30 }
   let batch = []
+  let exclusions
   function refresh(reset = false) {
     if (reset) seen.clear()
-    batch = rankRecommendations({ ...data, ...options, seenIds: [...seen] })
+    batch = rankRecommendations({ ...data, ...options, exclusions, seenIds: [...seen] })
     return batch
   }
   refresh()
   return {
-    options, data, picked, includeOriginals: false,
+    options, data, picked, includeOriginals: false, filtering: false,
+    setExclusions(next) {
+      const previous = picked.size
+      exclusions = next
+      if (next && picked.size) {
+        // The same ID can arrive with more complete credits from a second
+        // source. Recheck every version, just as the ranker does.
+        for (const { songs } of data.evidence) {
+          for (const song of songs) {
+            const id = Number(song.id)
+            if (picked.has(id) && isExcluded(song, next)) picked.delete(id)
+          }
+        }
+      }
+      refresh(true)
+      return previous - picked.size
+    },
     get size() { return picked.size },
     get batch() { return batch },
     get hasPrevious() { return seen.size > 0 },
@@ -154,7 +171,7 @@ export function createDiscovery(data) {
       return false
     },
     toggle(song, checked) {
-      if (checked) picked.set(Number(song.id), song)
+      if (checked && (!exclusions || !isExcluded(song, exclusions))) picked.set(Number(song.id), song)
       else picked.delete(Number(song.id))
     },
     selectedResult() {

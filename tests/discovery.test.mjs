@@ -113,6 +113,20 @@ test('跨批勾选去重，候选耗尽后保留末批，可选是否将原曲�
   assert.equal(preview.songs.length, 4)
 })
 
+test('勾选后开启过滤，其他来源补全的合作歌手也能移除命中的已选曲', () => {
+  const selection = createDiscovery({ originals, evidence: [
+    { kind: 'similar', seedId: 1, sourceId: 1, songs: [song(40), song(90)] },
+    { kind: 'related', seedId: 1, sourceId: 91, songs: [song(40, 18)] },
+  ] })
+  for (const track of selection.batch) selection.toggle(track, true)
+  assert.equal(selection.setExclusions({ artistIds: new Set([18]) }), 1)
+  assert.deepEqual(ids(selection.selectedResult().songs), [90])
+  assert.deepEqual(ids(selection.batch), [90])
+  selection.setExclusions(undefined)
+  assert.equal(selection.batch.length, 2)
+  assert.deepEqual(ids(selection.selectedResult().songs), [90])
+})
+
 test('评估只用训练子集查询，不复用完整歌单的候选或留出专辑的种子', async () => {
   const calls = []
   const report = await assessDiscovery({

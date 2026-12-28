@@ -51,7 +51,10 @@ function page() {
       link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
-  if (history) showHistory()
+  if (history) {
+    if (mode === 'discover' && !$('picker').hidden) showLibrary()
+    showHistory()
+  }
   window.scrollTo(0, 0)
 }
 window.addEventListener('hashchange', page)
@@ -156,7 +159,7 @@ function updatePreview() {
   const selection = activeSelection()
   const count = selection?.size || 0
   const picking = custom && !$('picker').hidden
-  $('preview').disabled = loading || !selected?.count || (custom && (!picking || !count))
+  $('preview').disabled = loading || !selected?.count || (custom && (!picking || !count || !!selection?.filtering))
   $('previewLabel').textContent = mode === 'discover' ? '预览推荐歌单' : custom ? '预览已选歌曲' : '预览扩展结果'
   $('toSettings').hidden = !selected || (custom && (!picking || !count))
   $('mobileLabel').textContent = custom ? '已选 ' + count + ' 首 · 扩展设置' : '扩展设置'

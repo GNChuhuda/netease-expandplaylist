@@ -16,6 +16,8 @@ for (const offline of [false, true]) {
     const guide = page.match(/<dialog id="userGuide"[\s\S]+?<\/dialog>/)[0]
     assert.ok(guide.includes('data-start="' + (offline ? 6 : 0) + '"'))
     assert.ok(guide.includes('评估推荐'))
+    assert.ok(guide.includes('按我的账号排除'))
+    assert.ok(guide.includes('四项默认都关闭'))
     for (const [i, name] of ['快速上手', ...titles].entries()) {
       assert.ok(guide.includes('<h3 id="topic-' + i + '">' + name + '</h3>'))
       assert.ok(guide.includes('data-topic="' + i + '"'))

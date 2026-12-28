@@ -116,7 +116,35 @@ const strengths = new Map([
   ['similar', 1], ['related', 0.75], ['artist', 0.8], ['popular', 0.6],
 ])
 
-function collect(originals, evidence) {
+// Build the indexes once per ranking run. A UI checking multiple selections
+// can pass Sets directly. Never retain preference data between calls.
+function exclusionTest(rules) {
+  if (!rules) return null
+  const index = values => values instanceof Set ? values : new Set(values)
+  const songs = index(rules.songIds)
+  const artists = index(rules.artistIds)
+  const albums = index(rules.albumIds)
+  const requireArtist = rules.requireArtist || artists.size > 0
+  const requireAlbum = rules.requireAlbum || albums.size > 0
+  if (!songs.size && !requireArtist && !requireAlbum) return null
+  const missingOrBlocked = (set, key) => !key || set.has(key) || set.has(String(key))
+  return song => {
+    if (songs.size && missingOrBlocked(songs, id(song?.id))) return true
+    if (requireAlbum && missingOrBlocked(albums, id(song?.albumId))) return true
+    if (!requireArtist) return false
+    if (!Array.isArray(song?.artists) || !song.artists.length) return true
+    for (const artist of song.artists) {
+      if (missingOrBlocked(artists, id(artist?.id))) return true
+    }
+    return false
+  }
+}
+
+export function isExcluded(song, exclusions) {
+  return exclusionTest(exclusions)?.(song) ?? false
+}
+
+function collect(originals, evidence, excluded) {
   const candidates = new Map()
   for (const { kind, seedId, sourceId, songs } of evidence) {
     const seed = originals.get(id(seedId))
@@ -129,6 +157,8 @@ function collect(originals, evidence) {
       if (!key) continue
       if (!candidates.has(key)) candidates.set(key, { seeds: new Set(), ranks: new Map() })
       const candidate = candidates.get(key)
+      // A second list may reveal a blocked co-artist missing from the first.
+      if (excluded?.(song)) candidate.excluded = true
       candidate.seeds.add(id(seedId))
       if (kind === 'artist') candidate.fromArtist = true
       if (kind === 'popular') candidate.fromOriginal = true
@@ -180,10 +210,10 @@ function reciprocalRanks(candidate) {
 
 function rank({
   originals = [], evidence = [], unavailableIds = [], exploration = 50,
-  onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [],
+  onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [], exclusions,
 }, baseline) {
   const seeds = uniqueSongs(originals)
-  const pool = collect(seeds, evidence)
+  const pool = collect(seeds, evidence, exclusionTest(exclusions))
   const blocked = new Set([...unavailableIds, ...seenIds].map(id))
   const entries = catalog([...seeds.values(), ...Array.from(pool.values(), c => c.best.song)])
   const originalArtists = new Set()
@@ -202,6 +232,7 @@ function rank({
     if (excludeAlbums && originalAlbums.has(entry.album)) continue
     if (entry.versions.some(k => versions.has(k))) continue
     const candidate = pool.get(entry.id)
+    if (candidate.excluded) continue
     const known = candidate.fromOriginal || entry.artists.some(a => originalArtists.has(a))
     const newArtist = entry.artists.length > 0 && !known
     if (onlyNewArtists && !newArtist) continue

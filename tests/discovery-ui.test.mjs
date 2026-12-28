@@ -18,7 +18,8 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   window.HTMLElement.prototype.scrollIntoView = () => {}
   // linkedom only implements the select getter.
   Object.defineProperty(window.HTMLSelectElement.prototype, 'value', { writable: true })
-  const scope = { scrollTo() {}, addEventListener() {} }
+  const events = {}
+  const scope = { scrollTo() {}, addEventListener(type, fn) { events[type] = fn } }
   scope.self = scope.top = scope
   Object.assign(globalThis, {
     window: scope, document, location: { hash: '#expand' }, Event: window.Event,
@@ -31,10 +32,24 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   }
   const originals = [1, 2, 3, 4, 5].map(song)
   const calls = []
+  const scopes = []
+  let excludedId
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const method = new URL(url).pathname.slice(5)
     const { id } = JSON.parse(options.body)
     calls.push(method)
+    if (method === 'exclusions') {
+      const { scope } = JSON.parse(options.body)
+      scopes.push(scope)
+      assert.deepEqual(JSON.parse(options.body), { scope })
+      assert.equal(options.credentials, 'omit')
+      if (scope === 'albums') return Response.json({ message: '无法读取' }, { status: 502 })
+      return Response.json({
+        songIds: scope === 'listening' ? [excludedId] : [204],
+        artistIds: scope === 'listening' ? [excludedId, 202] : [],
+        albumIds: [], partial: scope === 'listening',
+      })
+    }
     const results = {
       qr: { image: 'data:image/png;base64,AA==' },
       check: { code: 803, user: { id: 55, name: '样例' } },
@@ -90,6 +105,45 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
     byId('close').click()
   }
   assert.ok(!calls.includes('create') && !calls.includes('add'))
+  assert.deepEqual(scopes, [])
+  const control = key => document.querySelector('[data-exclude="' + key + '"]')
+  const filter = (key, value) => {
+    const input = control(key)
+    input.checked = value
+    return input.onchange()
+  }
+  excludedId = Number(initial.slice(2))
+  const loading = filter('heard', true)
+  assert.ok(byId('preview').disabled)
+  await loading
+  assert.equal(byId('showPicked').textContent, '已选 0')
+  assert.ok(byId('preview').disabled)
+  assert.match(byId('recCoverage').textContent, /部分记录/)
+  assert.match(byId('recCoverage').textContent, /取消勾选 1 首/)
+  assert.ok(![...byId('pickList').querySelectorAll('strong')].some(el => el.textContent === initial))
+  await filter('artists', true)
+  await filter('likes', true)
+  await filter('albums', true)
+  assert.ok(!control('albums').checked)
+  assert.match(byId('recCoverage').textContent, /未更改/)
+  assert.ok(control('likes').checked && control('artists').checked && control('heard').checked)
+  assert.deepEqual(scopes, ['listening', 'likes', 'albums'])
+  assert.equal(byId('pickList').children.length, 30)
+  location.hash = '#history'
+  events.hashchange()
+  assert.equal(byId('recFilters'), null)
+  location.hash = '#expand'
+  events.hashchange()
+  byId('playlists').querySelector('[data-index]').click()
+  await flush()
+  assert.equal(byId('recCoverage').textContent, '')
+  assert.ok(!control('likes').checked)
+  document.querySelector('[data-mode="full"]').click()
+  document.querySelector('[data-mode="discover"]').click()
+  await flush()
+  assert.ok(!control('likes').checked && !control('artists').checked && !control('heard').checked)
+  assert.equal(byId('recCoverage').textContent, '')
+  assert.equal(scopes.length, 3)
   document.querySelector('[data-mode="full"]').click()
   assert.equal(document.querySelector('.rec-include'), null)
   assert.equal(byId('previewLabel').textContent, '预览扩展结果')
