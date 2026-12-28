@@ -1,0 +1,149 @@
+/* Discovery shares the picker and the confirmation panel with custom mode. */
+.rec-controls {
+  background: var(--panel);
+  padding: 19px 22px;
+  border-radius: 16px;
+  margin-top: 18px;
+}
+.rec-line,
+.rec-checks,
+.rec-controls label,
+.rec-include {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+}
+.rec-line {
+  justify-content: space-between;
+}
+.rec-controls label[for='exploration'] {
+  font-weight: 650;
+  font-size: 15px;
+}
+#recMood {
+  color: #bc342c;
+  background: var(--light-red);
+  font-size: 13px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  font-variant-numeric: tabular-nums;
+}
+#recLimit {
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  padding: 6px 8px;
+  border: 1px solid #dfe0e5;
+  border-radius: 8px;
+}
+#exploration {
+  display: block;
+  width: 100%;
+  margin: 14px 0 6px;
+  height: 22px;
+  accent-color: var(--active);
+  cursor: pointer;
+}
+#exploration:focus-visible, #recLimit:focus-visible {
+  outline: 2px solid var(--active);
+  outline-offset: 3px;
+}
+.rec-range, .rec-note, .rec-foot {
+  color: var(--soft);
+  font-size: 13px;
+}
+.rec-checks {
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 15px 0 7px;
+}
+.rec-checks label, .rec-include {
+  min-height: 30px;
+  cursor: pointer;
+}
+.rec-include {
+  margin-top: 10px;
+  font-weight: 550;
+}
+.rec-include input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--active);
+  margin: 0;
+}
+.rec-tools {
+  padding: 12px 0 8px;
+}
+#recTabs {
+  margin: 0;
+  gap: 20px;
+}
+#recBulk {
+  gap: 4px 14px;
+}
+#recBulk .subtle {
+  color: #b82e27;
+  font-weight: 600;
+}
+#recTotal {
+  margin-right: auto;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+#pickList.rec-list .caption {
+  min-width: 0;
+  gap: 3px;
+}
+#pickList.rec-list .rec-reason {
+  color: #914c35;
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rec-foot {
+  padding: 12px 4px;
+}
+.rec-table {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+  margin: 14px 0;
+  border-spacing: 0;
+}
+.rec-table th, .rec-table td {
+  text-align: right;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.rec-table th:first-child {
+  text-align: left;
+}
+.rec-table thead {
+  background: var(--light-red);
+}
+.rec-table :is(th, td):nth-child(2) {
+  color: #b82e27;
+  font-weight: 650;
+}
+@media (min-width: 681px) and (max-width: 850px) {
+  #modes button { padding: 0 10px; }
+}
+@media (max-width: 520px) {
+  #modes button { font-size: 14px; gap: 4px; }
+  .rec-controls { padding: 15px; }
+  .rec-checks { gap: 8px 14px; }
+  #recTabs { gap: 12px; }
+  #recTabs button, .rec-table { font-size: 13px; }
+  #recBulk { gap: 3px 9px; }
+  .rec-table th, .rec-table td { padding: 8px 4px; }
+  #pickList.rec-list .badge { padding: 0; }
+}
+@media (max-width: 400px) {
+  #modes .icon, #recTotal { display: none; }
+  #recBulk, .rec-line { flex-wrap: wrap; }
+  #recLimit { padding: 4px; }
+  #recMood { font-size: 12px; padding: 2px 6px; }
+  #nextBatch { margin-left: auto; }
+}

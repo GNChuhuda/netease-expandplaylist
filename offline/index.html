@@ -200,20 +200,20 @@
     <div role="status" class="toast" id="toast" hidden></div>
     <noscript>请在浏览器开启 JavaScript 后使用拾音。</noscript>
 
-    <dialog id="userGuide" aria-labelledby="guideTitle" data-start="5">
+    <dialog id="userGuide" aria-labelledby="guideTitle" data-start="6">
       <header>
         <h2 id="guideTitle"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.2 9a2.9 2.9 0 0 1 5.8 0c0 2.2-3 2.1-3 4.5m0 3v.15"/></svg>使用帮助</h2>
         <a class="guide-download" href="../shiyin-guide.pdf" download="拾音网页版使用手册.pdf">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>图解 PDF</a>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>基础图解 PDF</a>
         <button class="icon-btn" id="guideClose" aria-label="关闭使用帮助" autofocus><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
       </header>
       <div class="guide-main">
         <div id="guideMenu" role="group" aria-label="手册目录">
-          <button data-topic="0"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.5"/><path d="M6 11a6 6 0 0 1 5-5m2 12a6 6 0 0 0 5-5"/></svg>快速上手</button><button data-topic="1"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h2v2h-2zm7 0v2m-7 5h2m3-3v3h2"/><path d="M6.5 6.5h.1m11 0h.1m-11.2 11h.1"/></svg>扫码登录</button><button data-topic="2"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12M9 1h6"/><rect x="3" y="7" width="18" height="15" rx="3"/><path d="M14 16v-5l3 1"/><ellipse cx="12" cy="17" rx="2" ry="1.5"/></svg>全部扩展</button><button data-topic="3"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h.6M3 12h.6M3 19h.6"/></svg>自选歌曲</button><button data-topic="4"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>创建与备份</button><button data-topic="5"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>离线练习</button><button data-topic="6"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.2 9a2.9 2.9 0 0 1 5.8 0c0 2.2-3 2.1-3 4.5m0 3v.15"/></svg>常见问题</button><button data-topic="7"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.3 2.3L16 9"/></svg>隐私与退出</button>
+          <button data-topic="0"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.5"/><path d="M6 11a6 6 0 0 1 5-5m2 12a6 6 0 0 0 5-5"/></svg>快速上手</button><button data-topic="1"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h2v2h-2zm7 0v2m-7 5h2m3-3v3h2"/><path d="M6.5 6.5h.1m11 0h.1m-11.2 11h.1"/></svg>扫码登录</button><button data-topic="2"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12M9 1h6"/><rect x="3" y="7" width="18" height="15" rx="3"/><path d="M14 16v-5l3 1"/><ellipse cx="12" cy="17" rx="2" ry="1.5"/></svg>全部扩展</button><button data-topic="3"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h.6M3 12h.6M3 19h.6"/></svg>自选歌曲</button><button data-topic="4"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4c1.2 6.8 2.2 7.8 9 9-6.8 1.2-7.8 2.2-9 9-1.2-6.8-2.2-7.8-9-9 6.8-1.2 7.8-2.2 9-9Zm9-3v7m-3.5-3.5h7M20 17v4m-2-2h4"/></svg>智能推荐</button><button data-topic="5"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>创建与备份</button><button data-topic="6"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>离线练习</button><button data-topic="7"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.2 9a2.9 2.9 0 0 1 5.8 0c0 2.2-3 2.1-3 4.5m0 3v.15"/></svg>常见问题</button><button data-topic="8"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.3 2.3L16 9"/></svg>隐私与退出</button>
         </div>
         <label class="guide-compact">手册目录
           <select id="guideSelect" aria-label="选择章节">
-            <option value="0">快速上手</option><option value="1">扫码登录</option><option value="2">全部扩展</option><option value="3">自选歌曲</option><option value="4">创建与备份</option><option value="5">离线练习</option><option value="6">常见问题</option><option value="7">隐私与退出</option>
+            <option value="0">快速上手</option><option value="1">扫码登录</option><option value="2">全部扩展</option><option value="3">自选歌曲</option><option value="4">智能推荐</option><option value="5">创建与备份</option><option value="6">离线练习</option><option value="7">常见问题</option><option value="8">隐私与退出</option>
           </select>
         </label>
         <article id="guidePage" tabindex="0" aria-label="手册正文"><section class="guide-chapter" aria-labelledby="topic-0" >
@@ -228,6 +228,10 @@
 <tbody><tr>
 <td>把歌单里的单曲补成完整专辑</td>
 <td>选「<button class="guide-ref" data-topic="2">全部扩展</button>」，再点「预览扩展结果」</td>
+</tr>
+<tr>
+<td>发现其他专辑的歌曲和陌生歌手</td>
+<td>选「<button class="guide-ref" data-topic="4">智能推荐</button>」，选择歌单，勾选推荐结果</td>
 </tr>
 <tr>
 <td>保留所有原曲，只加几首喜欢的新歌</td>
@@ -251,7 +255,7 @@
 <li>用「我创建的」或「我收藏的」筛选，也可在「搜索歌单」中输入歌单名。第一次建议用曲目较少的歌单，先保留「仅自己可见」。</li>
 </ol>
 <blockquote>
-<p>请勿扫描别人转发的登录二维码，也不要把自己的二维码截图发给别人。拾音无需你输入账号密码、短信验证码或 Cookie。有关云端临时处理的说明见<button class="guide-ref" data-topic="7">隐私与退出</button>。</p>
+<p>请勿扫描别人转发的登录二维码，也不要把自己的二维码截图发给别人。拾音无需你输入账号密码、短信验证码或 Cookie。有关云端临时处理的说明见<button class="guide-ref" data-topic="8">隐私与退出</button>。</p>
 </blockquote>
 </section>
 <section class="guide-chapter" aria-labelledby="topic-2" hidden>
@@ -260,7 +264,7 @@
 <li>填写「新歌单名称」，最多 40 个字符。选择「仅自己可见」或「公开」。小屏幕可点「扩展设置」跳到设置区。</li>
 <li>点「预览扩展结果」。拾音会先读取原曲，再逐张收集专辑里的歌曲。分析期间可以点「取消分析」，不会创建歌单。</li>
 <li>查看「原有歌曲」「关联专辑」「新增歌曲」和「扩展后」的数量。点「仅看新增」可快速检查补充的曲目。</li>
-<li>想改名字或可见范围，点「返回设置」。确认曲目无误后，按<button class="guide-ref" data-topic="4">创建与备份</button>操作。</li>
+<li>想改名字或可见范围，点「返回设置」。确认曲目无误后，按<button class="guide-ref" data-topic="5">创建与备份</button>操作。</li>
 </ol>
 <blockquote>
 <p><strong>「仅看新增」只改变预览列表。</strong> 在「全部扩展」模式下，即便屏幕上只显示新增歌曲，确认时仍会加入可读取的原曲和全部新增歌曲。想排除原曲，请切换到「自选歌曲」。</p>
@@ -301,7 +305,43 @@
 <h4>怎样保留原曲并只加两首新歌</h4><p>假设列表有 12 首原曲和 38 首新增歌曲。清空搜索框，在「原曲」里勾上「全选结果」，再切到「新增」勾选两首。现在点「已选」，应看到 <strong>14 首</strong>。如果只想要那两首新歌，可以在「原曲」里取消全选，再核对已选数量为 <strong>2 首</strong>。</p>
 </section>
 <section class="guide-chapter" aria-labelledby="topic-4" hidden>
-      <h3 id="topic-4">创建与备份</h3><ol>
+      <h3 id="topic-4">智能推荐</h3><p>此功能在网页版扫码登录后可用。推荐以你选的歌单为准，不读取听歌历史。「新歌手」指原歌单中未出现的歌手，不代表你从未听过。</p>
+<ol>
+<li>选「智能推荐」，点击想参考的歌单。拾音会挑选最多 12 首代表曲，参考相似歌曲、相关公开歌单、相似歌曲的歌手及原歌手的其他作品。在浏览器中去重和排序，不调用外部 AI。</li>
+<li>拖动「探索程度」，靠左偏向熟悉的歌手，靠右增加新歌手的权重。可选每批 10、30 或 50 首。原曲始终排除，默认「跳过原专辑」，也可勾选「只看陌生歌手」。</li>
+<li>查看推荐理由，勾选喜欢的歌。「换一批」使用本次剩余候选，不重复本轮已展示的歌曲 ID。调整条件或点「回到首批」会重新排列。已勾选的歌曲会跨批保留，在「已选」里取消勾选即可移除。</li>
+<li>默认只创建勾选的推荐歌曲。想在原曲基础上加歌，在扩展设置里勾选「同时保留原曲」。点「预览推荐歌单」，核对后再点「确认创建」。原歌单不会改变。</li>
+</ol>
+<p>每批每位歌手最多 3 首，同一专辑最多 2 首。候选不够时只显示符合条件的曲目。不同版本可能无法完全识别，写入前请检查预览，歌曲的播放权限以网易云为准。</p>
+<h4>怎样评估推荐效果</h4><p>点「评估推荐」再点「开始评估」。至少需要 3 张有可用曲目的专辑。拾音按专辑首次出现的顺序暂时留出第 3、8、13 张等专辑，仅用其余有专辑信息的原曲重新获取候选，不改动歌单和勾选。结果按默认均衡设置、前 30 首计算。简单排序只合并各个来源的名次，两种方法共用候选和筛选规则。</p>
+<table>
+<thead>
+<tr>
+<th>观察项</th>
+<th>怎么看</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>候选中找得到几首</td>
+<td>如果留出的歌都没有进入候选，调整排序也找不回它们</td>
+</tr>
+<tr>
+<td>找回率</td>
+<td>例如留出 10 首，在前 30 首中找回 3 首，找回率就是 30%</td>
+</tr>
+<tr>
+<td>排序质量 NDCG</td>
+<td>取值 0 到 1。相同命中数下，找回的歌越靠前，分数越高</td>
+</tr>
+<tr>
+<td>陌生歌手曲目占比</td>
+<td>歌手没有出现在保留原曲中的推荐歌曲比例，反映探索程度</td>
+</tr>
+</tbody></table>
+<p>真正想判断「我喜不喜欢」，可以对几张不同风格的歌单分别试一批，记录愿意收藏的数量除以实际展示数量。找回原有歌曲的能力与发现新喜好是两个不同问题。评估结果只保留在当前页面，不上传评分。</p>
+</section>
+<section class="guide-chapter" aria-labelledby="topic-5" hidden>
+      <h3 id="topic-5">创建与备份</h3><ol>
 <li>在预览窗口核对<strong>新歌单名、可见范围、最终曲目数</strong>。确认后点一次「确认创建」。</li>
 <li>等待「歌单已创建」。每批最多添加 100 首，写入过程中请勿刷新、关页或重复点击。完成后点「查看歌单」，也可以在网易云音乐 App 中核对。</li>
 <li>需要备份时，在结果窗口或「扩展记录」中点「JSON」或「TXT」。先下载，再退出。当前页面最多显示最近 20 条创建记录。</li>
@@ -333,8 +373,8 @@
 </tbody></table>
 <p><strong>出现「歌单已创建，写入未完成」或「未能确认创建结果」时，先去网易云音乐检查同名歌单。</strong> 例如已确认写入 100 / 120 首，备份仍会列出计划中的 120 首。请核对实际曲目后再决定如何补充，再次点击「确认创建」可能产生另一张同名歌单。</p>
 </section>
-<section class="guide-chapter" aria-labelledby="topic-5" hidden>
-      <h3 id="topic-5">离线练习</h3><p>离线版在浏览器内处理示例或导入的曲库，不上传文件，也不会向网易云创建歌单。它只能补全文件中已有的专辑曲目。</p>
+<section class="guide-chapter" aria-labelledby="topic-6" hidden>
+      <h3 id="topic-6">离线练习</h3><p>离线版在浏览器内处理示例或导入的曲库，不上传文件，也不会向网易云创建歌单。它只能补全文件中已有的专辑曲目。</p>
 <ol>
 <li>打开离线版，点「导入曲库」，在弹窗中点「示例文件」下载一份 JSON。</li>
 <li>点「选择 JSON 文件」，选中刚刚下载的文件。导入后点选「海风来信」。</li>
@@ -342,8 +382,8 @@
 <li>点「导出 JSON」保存可再次导入的曲库。若只要歌曲编号，可改选「TXT 歌曲 ID」，预览后点「导出 TXT」。</li>
 </ol>
 </section>
-<section class="guide-chapter" aria-labelledby="topic-6" hidden>
-      <h3 id="topic-6">常见问题</h3><table>
+<section class="guide-chapter" aria-labelledby="topic-7" hidden>
+      <h3 id="topic-7">常见问题</h3><table>
 <thead>
 <tr>
 <th>遇到的情况</th>
@@ -396,8 +436,8 @@
 </tr>
 </tbody></table>
 </section>
-<section class="guide-chapter" aria-labelledby="topic-7" hidden>
-      <h3 id="topic-7">隐私与退出</h3><p>拾音是非官方工具。GitHub Pages 提供网页，独立 Cloudflare Worker 在请求期间处理网易云登录凭证、歌单和曲目信息。扫码授权的账号会话权限可能超出歌单操作范围。应用不将这些数据写入数据库，网页只在当前标签页内存中保留加密会话和随机标识。</p>
+<section class="guide-chapter" aria-labelledby="topic-8" hidden>
+      <h3 id="topic-8">隐私与退出</h3><p>拾音是非官方工具。GitHub Pages 提供网页，独立 Cloudflare Worker 在请求期间处理网易云登录凭证、歌单和曲目信息。扫码授权的账号会话权限可能超出歌单操作范围。应用不将这些数据写入数据库，网页只在当前标签页内存中保留加密会话和随机标识。</p>
 <p>退出拾音会清空当前页面的数据。需要撤销网易云端的设备登录时，请在网易云音乐 App 中检查登录设备。请妥善保管备份，不要公开二维码、请求头、浏览器网络记录或带有个人信息的截图。</p>
 </section></article>
       </div>

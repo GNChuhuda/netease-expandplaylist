@@ -138,7 +138,7 @@ export async function preview(options) {
   }
   const action = ['确认创建', () => write(options, result, record), 'primary']
   dialog(
-    options.custom ? '自选歌单预览' : '扩展预览',
+    options.recommended ? '推荐歌单预览' : options.custom ? '自选歌单预览' : '扩展预览',
     `
     <div class="summary">
       ${cover(source.cover, 140)}

@@ -6,7 +6,8 @@ export const $ = (id) => document.getElementById(id)
 // The only permitted API endpoint is set at release time. Reject URL paths,
 // ports, credentials, query strings and non-Worker hosts before any request.
 const workerHost = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/
-const methods = new Set(['qr', 'check', 'session', 'logout', 'playlists', 'tracks', 'album', 'create', 'add'])
+const methods = new Set(['qr', 'check', 'session', 'logout', 'playlists', 'tracks', 'album', 'create', 'add',
+  'similar', 'related', 'popular'])
 
 export function newTabId() {
   if (typeof crypto !== 'undefined') {

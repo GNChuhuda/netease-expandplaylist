@@ -14,7 +14,7 @@ function validId(value) {
   return Number.isSafeInteger(value) && value > 0
 }
 
-function wait(ms, signal) {
+export function wait(ms, signal) {
   throwIfAborted(signal)
   if (ms <= 0) return
   return new Promise((resolve, reject) => {
@@ -36,8 +36,8 @@ function checkSongs(songs) {
   }
 }
 
-// This phase is read-only. Original tracks always precede the album additions.
-export async function analyze({
+// Shared read-only pagination for album expansion and recommendations.
+export async function readOriginals({
   source,
   api,
   onProgress = () => {},
@@ -45,7 +45,7 @@ export async function analyze({
   delay = 300,
 }) {
   const tracks = new Map()
-  const albumMap = new Map()
+  const unavailableIds = []
   let total = source.count
   let offset = 0
   let unavailableCount = 0
@@ -79,13 +79,25 @@ export async function analyze({
       throw new Error('未能读取完整歌单，请刷新歌单后重试。')
     }
     unavailableCount += next - offset - page.songs.length
+    if (Array.isArray(page.unavailableIds))
+      unavailableIds.push(...page.unavailableIds.filter(validId).map(Number))
     for (const song of page.songs) tracks.set(Number(song.id), song)
     offset = next
     reading()
   } while (offset < total)
 
+  if (!tracks.size) throw new Error('这个歌单没有可用歌曲，请换一个歌单。')
+  return { originals: [...tracks.values()], unavailableCount, unavailableIds }
+}
+
+// Original tracks always precede the album additions.
+export async function analyze({ source, api, onProgress = () => {}, signal, delay = 300 }) {
+  const { originals, unavailableCount } = await readOriginals({
+    source, api, onProgress, signal, delay,
+  })
+  const tracks = new Map(originals.map(song => [Number(song.id), song]))
+  const albumMap = new Map()
   const originalCount = tracks.size
-  if (!originalCount) throw new Error('这个歌单没有可用歌曲，请换一个歌单。')
   let missingCount = 0
   for (const song of tracks.values()) {
     if (!validId(song.albumId)) {

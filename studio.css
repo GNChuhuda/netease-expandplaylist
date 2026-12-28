@@ -374,7 +374,7 @@ nav a[aria-current]:after {
 }
 #modes {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: none;
   gap: 4px;
   padding: 4px;
