@@ -118,6 +118,10 @@ export function configurePages(onLibrary) {
       }
     }
   }
+  if ($('userGuide')) {
+    $('help').onclick = () => $('userGuide').showModal()
+    return
+  }
   $('help').onclick = () =>
     dialog(
       '网页版使用帮助',

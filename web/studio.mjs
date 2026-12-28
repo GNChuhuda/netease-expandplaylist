@@ -3,6 +3,7 @@ import {
   $,
   escape,
   api,
+  probeConnection,
   setApiAccount,
   cover,
   closeDialog,
@@ -31,6 +32,7 @@ let filter = 'all'
 let loading = true
 let loadError = ''
 let pendingLogin
+let connectionCheck
 let firstVisit = true
 let sessionEnd = 0
 let mode = 'full'
@@ -228,9 +230,11 @@ for (const layout of ['list', 'grid']) {
 }
 $('toSettings').onclick = () =>
   $('settings').scrollIntoView({ behavior: 'smooth', block: 'center' })
-new IntersectionObserver(([entry]) => {
-  $('toSettings').classList.toggle('hide', entry.isIntersecting)
-}).observe($('settings'))
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver(([entry]) => {
+    $('toSettings').classList.toggle('hide', entry.isIntersecting)
+  }).observe($('settings'))
+}
 
 async function loadLibrary() {
   if (!user) return
@@ -353,7 +357,48 @@ async function logout(message) {
   }
 }
 
+function clearConnectionCheck() {
+  connectionCheck?.abort()
+  connectionCheck = null
+  if (!$('connectionTest')) return
+  $('connectionTest').hidden = true
+  $('connectionResult').hidden = true
+  $('connectionResult').textContent = ''
+}
+
+async function diagnose(allowRetry = false) {
+  if (user || pendingLogin || connectionCheck || !$('connectionTest')) return
+  const check = new AbortController()
+  connectionCheck = check
+  const result = $('connectionResult')
+  const button = $('connectionTest')
+  result.hidden = button.hidden = false
+  button.disabled = true
+  result.textContent = '正在检测扫码服务连接…'
+  const timer = setTimeout(() => check.abort(), 6000)
+  const status = await probeConnection(check.signal)
+  clearTimeout(timer)
+  if (connectionCheck !== check) return
+  connectionCheck = null
+  button.disabled = false
+  // Retry only the initial, undisplayed QR. Never repeat a login confirmation
+  // or a playlist operation, and never replace a code already shown to a user.
+  if (status === 'ok' && allowRetry && !document.hidden) return login(false)
+  const messages = {
+    ok: '扫码服务已连通。请稍后刷新二维码。如果仍失败，可能是取码或登录确认暂时遇到问题。',
+    service: '已连到扫码服务，但服务响应异常。请稍后再试。',
+    limited: '请求过于频繁。请等一分钟后再刷新二维码。',
+    config: '请从拾音的 GitHub Pages 正式网址打开页面，并检查是否允许连接扫码服务。',
+    network: '当前网络未能连接扫码服务（workers.dev）。可切换到手机热点，再点「检测连接」。',
+  }
+  result.textContent = status === 'network' && navigator.onLine === false
+    ? '浏览器显示当前已离线。请恢复网络，再点「检测连接」。'
+    : messages[status]
+}
+if ($('connectionTest')) $('connectionTest').onclick = () => diagnose()
+
 function resetQr(message, symbol = 'alert') {
+  clearConnectionCheck()
   pendingLogin?.abort()
   pendingLogin = null
   if (message && !user) setApiAccount(null)
@@ -362,8 +407,9 @@ function resetQr(message, symbol = 'alert') {
   $('login').disabled = false
 }
 
-async function login() {
+async function login(allowRetry = true) {
   if (user || document.hidden) return
+  clearConnectionCheck()
   firstVisit = false
   // A previous QR response can arrive late. Start with a fresh tab identifier.
   if (pendingLogin) api('logout').catch(() => {})
@@ -373,11 +419,16 @@ async function login() {
   pendingLogin = flow
   const { signal } = flow
   $('login').disabled = true
-  $('qrState').textContent = '正在获取二维码…'
+  $('qrState').textContent = allowRetry ? '正在获取二维码…' : '已连通扫码服务，正在重新获取二维码…'
   $('qrImage').innerHTML = '<span class="spinner"></span>'
+  let displayed = false
+  function connectionFailed() {
+    resetQr(displayed ? '未能确认扫码状态，请先检查手机上的登录结果' : '获取二维码超时或连接中断')
+    diagnose(allowRetry && !displayed)
+  }
   async function requestQr(method) {
     const timer = setTimeout(() => {
-      if (!signal.aborted) resetQr('请求超时，请刷新二维码重试')
+      if (!signal.aborted) connectionFailed()
     }, 20000)
     try {
       return await api(method, {}, signal)
@@ -397,6 +448,7 @@ async function login() {
     }
     img.src = image
     $('qrImage').replaceChildren(img)
+    displayed = true
     $('qrState').textContent = '请扫码登录'
     $('login').disabled = false
     while (!signal.aborted) {
@@ -419,11 +471,12 @@ async function login() {
     }
   } catch (error) {
     if (signal.aborted) return
+    if (error.kind === 'network') return connectionFailed()
     resetQr(error.message || '登录失败，请刷新二维码重试')
   }
 }
 $('refresh').onclick = loadLibrary
-$('login').onclick = login
+$('login').onclick = () => login()
 $('profile').onclick = () =>
   dialog(
     '当前账号',
@@ -450,24 +503,7 @@ $('settingsForm').onsubmit = (event) => {
   })
 }
 
-$('help').onclick = () =>
-  dialog(
-    '使用帮助',
-    `
-  <div class="tips">
-    <h3>1　登录并选择歌单</h3>
-    <p>用网易云音乐 App 扫描本页二维码并确认。只扫描自己打开的页面上的码，请勿分享二维码或截图。登录后可以选择自己创建或收藏的歌单。请在同一个标签页中完成操作。</p>
-    <h3>2　选择扩展模式</h3>
-    <p>「全部扩展」会保留可读取的原曲，补全专辑并去重。「自选歌曲」会在选定歌单后自动列出原曲和新增歌曲。可以搜索歌名、歌手或专辑，勾选想加入的歌曲。「全选结果」包含当前筛选条件下的所有分页。</p>
-    <p>设置新歌单名称和可见范围后，点击预览核对曲目。大歌单可能需要几分钟，可以随时取消分析。</p>
-    <h3>3　确认创建</h3>
-    <p>点击「确认创建」后才会在网易云音乐新建歌单，分批加入歌曲。写入时请勿刷新或关闭页面。完成后可下载歌曲 ID 清单。</p>
-    <h3>会话与隐私</h3>
-    <p>拾音是非官方工具。云端会临时处理网易云登录凭证，权限可能超出歌单操作范围。连续 15 分钟未发起请求后，工具会话过期，最长保留 2 小时。扩展记录仅在当前页面保留。退出拾音、刷新或关闭页面后，记录将清空。请妥善保管下载的备份。</p>
-    <p>点击头像可退出拾音。如需撤销网易云端的登录，请在网易云音乐 App 中检查登录设备。</p>
-  </div>`,
-    [['知道了', null, 'primary']],
-  )
+$('help').onclick = () => $('userGuide').showModal()
 
 function saveRecord(record) {
   records = [record, ...records].slice(0, 20)

@@ -1,13 +1,21 @@
 const PAGE_SIZE = 500
 const BATCH_SIZE = 100
 
+function abortReason(signal) {
+  return signal.reason ?? new DOMException('操作已取消', 'AbortError')
+}
+
+export function throwIfAborted(signal) {
+  if (signal?.aborted) throw abortReason(signal)
+}
+
 function validId(value) {
   if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
   return Number.isSafeInteger(value) && value > 0
 }
 
 function wait(ms, signal) {
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   if (ms <= 0) return
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -16,7 +24,7 @@ function wait(ms, signal) {
     }, ms)
     function cancel() {
       clearTimeout(timer)
-      reject(signal.reason)
+      reject(abortReason(signal))
     }
     signal?.addEventListener('abort', cancel, { once: true })
   })
@@ -45,17 +53,17 @@ export async function analyze({
     onProgress({ stage: 'tracks', done: offset, total, label: source.name })
   }
 
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   reading()
   do {
     if (offset) await wait(delay, signal)
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     const page = await api(
       'tracks',
       { id: source.id, offset, limit: PAGE_SIZE },
       signal,
     )
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     checkSongs(page?.songs)
     if (offset && page.total != null && page.total !== total) {
       throw new Error('原歌单的曲目数量已变化，请重新分析。')
@@ -105,7 +113,7 @@ export async function analyze({
     }
     onProgress({ ...progress, done: i })
     if (i) await wait(delay, signal)
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     let response
     try {
       response = await api('album', { id: album.id }, signal)
@@ -113,7 +121,7 @@ export async function analyze({
       if (error.status !== 404) throw error
       response = { songs: [] }
     }
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     checkSongs(response?.songs)
     if (!response.songs.length) unavailableAlbums++
     for (const song of response.songs) {
@@ -122,7 +130,7 @@ export async function analyze({
     }
     onProgress({ ...progress, done: i + 1 })
   }
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   return {
     songs: [...tracks.values()],
     albums,

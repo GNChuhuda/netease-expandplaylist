@@ -2,13 +2,14 @@ import { mkdir, copyFile, readFile, writeFile, readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { API_ORIGIN } from '../web/endpoint.mjs'
+import { withGuide } from './guide.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const out = join(root, 'dist', 'pages')
 const online = [
   'entry.mjs', 'endpoint.mjs', 'expand.mjs', 'icons.mjs', 'index.html',
   'logo.svg', 'picker.mjs', 'preview.mjs', 'record.svg', 'selection.mjs',
-  'studio.css', 'studio.mjs', 'ui.mjs',
+  'studio.css', 'studio.mjs', 'ui.mjs', 'guide.mjs', 'guide.css',
 ]
 const offline = [
   'covers.png', 'demo.mjs', 'example.library.json', 'expand.mjs', 'icons.mjs',
@@ -21,6 +22,7 @@ if (!worker.test(origin) || origin.includes('.example.')) {
   throw new Error('请指定自己已部署的 shiyin-playlist Worker 的 HTTPS 来源。')
 }
 const html = await readFile(join(root, 'web', 'index.html'), 'utf8')
+const manual = await readFile(join(root, 'USER_GUIDE.md'), 'utf8')
 if (!html.includes("connect-src 'none';")) throw new Error('请检查网页的连接来源限制。')
 await mkdir(join(out, 'offline'), { recursive: true })
 for (const [folder, names, destination] of [['web', online, out], ['docs', offline, join(out, 'offline')]]) {
@@ -28,6 +30,7 @@ for (const [folder, names, destination] of [['web', online, out], ['docs', offli
   if (destination === out) {
     allowed.add('.nojekyll')
     allowed.add('offline')
+    allowed.add('shiyin-guide.pdf')
   }
   for (const entry of await readdir(destination, { withFileTypes: true })) {
     if (!allowed.has(entry.name) || entry.isSymbolicLink()) throw new Error('构建目录内存在非发布文件，已中止。')
@@ -36,12 +39,17 @@ for (const [folder, names, destination] of [['web', online, out], ['docs', offli
     const target = join(destination, name)
     if (destination === out && name === 'endpoint.mjs') {
       await writeFile(target, 'export const API_ORIGIN = ' + JSON.stringify(origin) + '\n')
-    } else if (destination === out && name === 'index.html') {
-      await writeFile(target, html.replace("connect-src 'none';", 'connect-src ' + origin + ';'))
+    } else if (name === 'index.html') {
+      const isOffline = folder === 'docs'
+      const template = isOffline
+        ? await readFile(join(root, folder, name), 'utf8')
+        : html.replace("connect-src 'none';", 'connect-src ' + origin + ';')
+      await writeFile(target, withGuide(template, manual, isOffline))
     } else {
       await copyFile(join(root, folder, name), target)
     }
   }
 }
 await writeFile(join(out, '.nojekyll'), '')
+await copyFile(join(root, 'guide', 'shiyin-guide.pdf'), join(out, 'shiyin-guide.pdf'))
 console.log('Pages ready in dist/pages. Public API origin:', origin)

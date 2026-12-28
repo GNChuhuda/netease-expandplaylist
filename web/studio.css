@@ -1104,6 +1104,27 @@ dialog header h2 {
   padding: 0 12px;
   color: var(--active);
 }
+.qr-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.qr #connectionResult {
+  color: var(--soft);
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 1.65;
+  max-width: 26em;
+}
+.qr #connectionTest {
+  color: var(--soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.qr:has(#connectionResult:not([hidden])) .qr-image {
+  border: none;
+  width: 68px;
+}
 .progress strong {
   max-width: 100%;
 }

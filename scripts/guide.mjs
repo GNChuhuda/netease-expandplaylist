@@ -1,0 +1,89 @@
+import { Marked } from 'marked'
+import { icon } from '../web/icons.mjs'
+
+const repository = 'https://github.com/GNChuhuda/netease-expandplaylist'
+const site = 'https://gnchuhuda.github.io/netease-expandplaylist/'
+const star = '<svg class="guide-star" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z" stroke-linejoin="round"/></svg>'
+const external = 'target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"'
+const repoLink = `href="${repository}" ${external}`
+const titles = ['快速上手', '扫码登录', '全部扩展', '自选歌曲', '创建与备份', '离线练习', '常见问题', '隐私与退出']
+const symbols = ['disc', 'qr', 'albums', 'list', 'download', 'grid', 'help', 'shield']
+
+// Compile the checked-in manual into both static pages. No runtime markdown
+// dependency, account data, analytics request or third-party iframe is needed.
+export function withGuide(template, markdown, offline = false) {
+  const base = offline ? '../' : './'
+  const pages = markdown.replaceAll('\r', '').trim().split(/^## /m)
+  // The README, PDF, site links and TOC in the Markdown are replaced by
+  // controls in the reader. Keep the actual instructions in one source.
+  const first = pages.shift().split('\n\n').filter(p => !p.startsWith('# ') && !p.startsWith('['))
+  const chapters = [titles[0] + '\n' + first.join('\n\n'), ...pages]
+  if (chapters.length !== titles.length) throw Error('手册目录已更改，请同步章节。')
+
+  const md = new Marked({
+    renderer: {
+      html() { throw Error('手册不支持内嵌 HTML。') },
+      link({ href, tokens }) {
+        const text = this.parser.parseInline(tokens)
+        if (href.startsWith('#')) {
+          const index = titles.indexOf(decodeURIComponent(href.slice(1)))
+          if (index === -1) throw Error('手册章节不存在。')
+          return `<button class="guide-ref" data-topic="${index}">${text}</button>`
+        }
+        if (href !== site && href !== site + 'offline/') throw Error('请检查手册链接。')
+        const toOffline = href !== site
+        if (toOffline === offline) return text
+        return `<a href="${toOffline ? './offline/' : '../'}" ${external}>${text}</a>`
+      },
+      heading({tokens}) {
+        return '<h4>' + this.parser.parseInline(tokens) + '</h4>'
+      },
+    },
+  })
+  const sections = chapters.map((chapter, i) => {
+    const [title, ...rest] = chapter.trim().split('\n')
+    if (title !== titles[i]) throw Error('请检查手册章节顺序。')
+    const source = rest.join('\n').replace(/^\[回到扫码版\].*$/m, '')
+    const content = md.parse(source)
+    return `<section class="guide-chapter" aria-labelledby="topic-${i}" ${i === 0 ? '' : 'hidden'}>
+      <h3 id="topic-${i}">${title}</h3>${content}</section>`
+  }).join('\n')
+  const headerLink = `<a class="project-star" ${repoLink} title="喜欢拾音？去 GitHub 点个 Star 收藏" aria-label="在 GitHub 查看拾音仓库，喜欢的话点个 Star 收藏（新标签页）">
+      <span>GitHub</span>${star}Star</a>`
+  const reader = `
+    <dialog id="userGuide" aria-labelledby="guideTitle" data-start="${offline ? 5 : 0}">
+      <header>
+        <h2 id="guideTitle">${icon('help')}使用帮助</h2>
+        <a class="guide-download" href="${base}shiyin-guide.pdf" download="拾音网页版使用手册.pdf">
+          ${icon('download')}图解 PDF</a>
+        <button class="icon-btn" id="guideClose" aria-label="关闭使用帮助" autofocus>${icon('x')}</button>
+      </header>
+      <div class="guide-main">
+        <div id="guideMenu" role="group" aria-label="手册目录">
+          ${titles.map((name,i) => `<button data-topic="${i}">${icon(symbols[i])}${name}</button>`).join('')}
+        </div>
+        <label class="guide-compact">手册目录
+          <select id="guideSelect" aria-label="选择章节">
+            ${titles.map((name,i) => `<option value="${i}">${name}</option>`).join('')}
+          </select>
+        </label>
+        <article id="guidePage" tabindex="0" aria-label="手册正文">${sections}</article>
+      </div>
+      <footer>
+        <a class="guide-support" ${repoLink}>${star}<span>喜欢拾音？</span>去 GitHub 点个 Star</a>
+        <div class="guide-pager">
+          <button id="guidePrev" aria-label="上一节">上一节</button>
+          <span id="guideCount" aria-live="polite"></span>
+          <button id="guideNext">下一节</button>
+        </div>
+      </footer>
+    </dialog>`
+  const slot = '<div class="account">'
+  if (!template.includes(slot) || !template.includes('id="help"')) throw Error('缺少使用帮助入口。')
+  return template.replace(/^ *<\/head>/m, `    <link rel="stylesheet" href="${base}guide.css" />
+    <script type="module" src="${base}guide.mjs"></script>
+  </head>`)
+    .replace(slot, () => slot + '\n          ' + headerLink)
+    .replace('id="help"', 'id="help" aria-controls="userGuide" aria-haspopup="dialog"')
+    .replace(/^ *<\/body>/m, () => reader + '\n  </body>')
+}
