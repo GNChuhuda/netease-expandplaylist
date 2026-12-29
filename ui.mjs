@@ -119,6 +119,15 @@ export async function prefetchSimilar(method, data, signal) {
   return request(method, data, signal, true)
 }
 
+// Only catalog routes whose Worker lookups omit the user's NetEase cookie.
+// In particular, do not allow a regular (possibly private) playlist read.
+export async function prefetchCatalog(method, data, signal) {
+  if (method === 'similar') return prefetchSimilar(method, data, signal)
+  if (method === 'related' || method === 'popular' || (method === 'tracks' && data?.publicOnly === true))
+    return request(method, data, signal, true)
+  throw new Error('只能在后台查询公开的推荐来源。')
+}
+
 async function request(method, data, signal, background) {
   throwIfAborted(signal)
   if (window.self !== window.top || !methods.has(method))

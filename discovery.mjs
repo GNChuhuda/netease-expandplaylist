@@ -247,27 +247,83 @@ export function createDiscovery(data) {
   let loading = false
   let number = 1
   let scan
-  async function scanOriginals({ api, signal, delay, onProgress }, foreground) {
+  // Hold only one uncommitted batch. Public metadata survives local filter
+  // edits, but its ranking and allowed IDs must be recomputed after an edit.
+  let staged
+  let prepared
+  function stageSources() {
+    if (staged) return
+    staged = { originals: data.originals, evidence: data.evidence, continuation: data.continuation }
+    if (pending.length) {
+      staged.evidence = data.evidence.slice()
+      staged.continuation = structuredClone(data.continuation)
+      commitCoverage(staged, pending.slice())
+    }
+  }
+  function planBatch() {
+    const previous = past()
+    const result = rank(previous, true, staged.evidence)
+    return { previous, result, failed: staged.extra?.failed || 0 }
+  }
+  async function build(job, delay) {
+    const signal = job.controller.signal
     throwIfAborted(signal)
-    if (!data.checked) return
+    const read = {
+      api: (...args) => job.api(...args), delay, signal,
+      onProgress(progress) {
+        job.progress = progress
+        job.onProgress?.(progress)
+      },
+    }
+    if (!staged) {
+      await completeCoverage(data, pending, read)
+      throwIfAborted(signal)
+      stageSources()
+    }
+    let plan = planBatch()
+    const rows = plan.result.songs
+    if (!staged.extra && staged.continuation && (rows.length < options.limit || needsVariety(rows))) {
+      let extra
+      try {
+        extra = await collectEvidence({
+          originals: data.originals, continuation: staged.continuation, ...read,
+        })
+      } catch (error) {
+        throwIfAborted(signal)
+        if (!job.foreground || [401, 403, 409].includes(error.status) || error.name === 'AbortError')
+          throw error
+        // A filter may have changed before the click that joined the job.
+        // Only fall back to local songs that still satisfy the latest rules.
+        plan = planBatch()
+        if (!plan.result.songs.length) throw error
+        plan.failed = 1
+      }
+      if (extra) {
+        throwIfAborted(signal)
+        staged.evidence = staged.evidence.concat(extra.evidence)
+        staged.continuation = extra.continuation
+        staged.extra = extra
+        // Settings and manual exclusions may have changed during a lookup.
+        plan = planBatch()
+      }
+    }
+    throwIfAborted(signal)
+    prepared = plan
+  }
+  async function prepare({ api, signal, delay, onProgress }, foreground) {
+    throwIfAborted(signal)
+    if (prepared) return
     let job = scan
     if (!job || job.controller.signal.aborted) {
-      if (data.checked.size === data.originals.length) return
-      job = { controller: new AbortController(), api, onProgress }
+      job = { controller: new AbortController(), api, onProgress, foreground }
       scan = job
-      // Publish the task before starting it. Even a click during the first
-      // read must join this same loop, including its in-flight request.
-      job.promise = Promise.resolve().then(() => completeCoverage(data, pending, {
-        api: (...args) => job.api(...args),
-        delay, signal: job.controller.signal,
-        onProgress(progress) {
-          job.progress = progress
-          job.onProgress?.(progress)
-        },
-      })).finally(() => {
+      // A click can join the same lookup at either the initial coverage
+      // stage or the optional public playlist/artist stage.
+      job.promise = Promise.resolve().then(() => build(job, delay)).finally(() => {
         if (scan === job) scan = undefined
       })
     } else if (foreground) {
+      job.foreground = true
       job.api = api
       job.onProgress = onProgress
       if (job.progress) onProgress?.(job.progress)
@@ -281,10 +337,10 @@ export function createDiscovery(data) {
       signal?.removeEventListener('abort', stop)
     }
   }
-  function rank(previous, mix = previous.size > 0) {
+  function rank(previous, mix = previous.size > 0, evidence = data.evidence) {
     const seedExposure = new Map()
     for (const seed of previous.values()) seedExposure.set(seed, (seedExposure.get(seed) || 0) + 1)
-    return rankBatch({ ...data, ...options, exclusions, seenIds: previous.keys(),
+    return rankBatch({ ...data, evidence, ...options, exclusions, seenIds: previous.keys(),
       seedExposure: mix ? seedExposure : undefined })
   }
   function needsVariety(rows) {
@@ -301,6 +357,7 @@ export function createDiscovery(data) {
     return batch
   }
   function refresh(reset = false) {
+    prepared = undefined
     if (reset) {
       seen.clear()
       displayed.clear()
@@ -324,6 +381,18 @@ export function createDiscovery(data) {
     // Include songs displayed before a size/slider change on this batch.
     return new Map([...seen, ...displayed, ...batch.map(s => [Number(s.id), s.seedId])])
   }
+  function consume() {
+    const { previous, result, failed } = prepared
+    const before = picked.size
+    data.evidence = staged.evidence
+    if (staged.continuation !== undefined) data.continuation = staged.continuation
+    pending.length = 0
+    prepared = staged = undefined
+    // Selections made after the background run are checked against the
+    // same allowed IDs as the displayed batch, without sorting again.
+    const changed = advance(previous, result)
+    return { changed, removed: before - picked.size, failed }
+  }
   refresh()
   return {
     options, data, picked, includeOriginals: false, filtering: false,
@@ -337,9 +406,14 @@ export function createDiscovery(data) {
     get batch() { return batch },
     get sourceCount() { return new Set(batch.map(s => s.seedId)).size },
     get needsScan() { return !!data.checked && data.seedCount < data.originals.length },
-    get canExplore() { return this.needsScan || !!pending.length || !!data.continuation },
+    get canExplore() { return this.needsScan || !!pending.length || !!data.continuation || !!this.preparedCount },
+    get preparedCount() { return prepared?.result.songs.length ?? null },
     async prefetch(options) {
-      if (!loading) await scanOriginals(options, false)
+      if (!loading) await prepare(options, false)
+    },
+    discardPreparation() {
+      scan?.controller.abort()
+      prepared = staged = undefined
     },
     markDisplayed() {
       // A rank computed before the first render is not a view. Remember only
@@ -351,43 +425,19 @@ export function createDiscovery(data) {
     get hasPrevious() { return seen.size > 0 },
     refresh,
     next() {
-      if (loading || this.needsScan || this.filtering) return false
-      commitCoverage(data, pending)
-      const previous = past()
-      return advance(previous, rank(previous, true))
+      if (loading || scan || this.needsScan || this.filtering) return false
+      stageSources()
+      prepared ??= planBatch()
+      return consume().changed
     },
     async nextBatch({ api, signal, delay, onProgress }) {
       if (loading || this.filtering) return { changed: false, busy: true }
       throwIfAborted(signal)
       loading = true
       try {
-        await scanOriginals({ api, signal, delay, onProgress }, true)
+        if (!prepared) await prepare({ api, signal, delay, onProgress }, true)
         throwIfAborted(signal)
-        commitCoverage(data, pending)
-        const previous = past()
-        let result = rank(previous, true)
-        const before = picked.size
-        let extra
-        if (data.continuation && (result.songs.length < options.limit || needsVariety(result.songs))) {
-          try {
-            extra = await collectEvidence({
-              originals: data.originals, continuation: data.continuation, api, signal, delay, onProgress,
-            })
-          } catch (error) {
-            throwIfAborted(signal)
-            if (!result.songs.length || [401, 403, 409].includes(error.status) || error.name === 'AbortError')
-              throw error
-            // Keep the cursor for retry. A temporary outage shouldn't hide
-            // an otherwise useful, partially filled local batch.
-            return { changed: advance(previous, result), removed: before - picked.size, failed: 1 }
-          }
-          throwIfAborted(signal)
-          data.evidence.push(...extra.evidence)
-          data.continuation = extra.continuation
-          result = rank(previous, true)
-        }
-        const changed = advance(previous, result)
-        return { changed, removed: before - picked.size, failed: extra?.failed || 0 }
+        return consume()
       } finally {
         loading = false
       }

@@ -2,7 +2,7 @@ import { assessDiscovery, createDiscovery, discover } from './discovery.mjs'
 import { splitAlbums } from './evaluation.mjs'
 import { createFilterState } from './filter-state.mjs'
 import { icon } from './icons.mjs'
-import { $, api, closeDialog, cover, dialog, empty, escape, prefetchSimilar, toast } from './ui.mjs'
+import { $, api, closeDialog, cover, dialog, empty, escape, prefetchCatalog, toast } from './ui.mjs'
 
 const percent = n => (n * 100).toFixed(1) + '%'
 
@@ -127,7 +127,7 @@ export async function openDiscovery(options) {
         <label><input type="checkbox" id="excludeAlbums" />跳过原专辑</label>
         <label><input type="checkbox" id="onlyNewArtists" />只看原歌单外的歌手</label>
       </div>
-      <p class="rec-note">挑歌时会在后台查找其余原曲的相似歌曲。点「换一批」时会等整张歌单查完，保留勾选。</p>
+      <p class="rec-note">挑歌时会自动准备下一批。首次换批会等所有原曲查完，换批时保留勾选。</p>
       <div id="prefetchBox" hidden>
         <div class="rec-line">
           <span id="prefetchStatus"></span>
@@ -162,7 +162,7 @@ export async function openDiscovery(options) {
     <div class="pick-bulk" id="recBulk">
       <label><input type="checkbox" id="recAll" /><span id="recAllText">全选本批</span></label>
       <span id="recTotal" role="status"></span>
-      <button class="subtle" id="nextBatch">${icon('refresh')}换一批</button>
+      <button class="subtle" id="nextBatch" aria-describedby="prefetchStatus">${icon('refresh')}换一批</button>
       <button class="subtle" id="firstBatch" hidden>回到首批</button>
       <button class="subtle" id="stopBatch" hidden>取消查找</button>
       <progress id="scanProgress" hidden aria-label="原曲查询进度"></progress>
@@ -196,34 +196,57 @@ export async function openDiscovery(options) {
   const prefetchStatus = $('prefetchStatus')
   const prefetchProgress = $('prefetchProgress')
   const prefetchToggle = $('prefetchToggle')
-  const needsPreparation = state.needsScan
+  let paused = false
   function showPreparation(message) {
     if (signal.aborted || refill) return
     updateCoverage()
-    prefetchBox.hidden = !needsPreparation || state.hasPrevious
-    prefetchProgress.max = data.originals.length
-    prefetchProgress.value = data.seedCount
-    prefetchToggle.hidden = !state.needsScan
+    const count = state.preparedCount
+    prefetchBox.hidden = false
+    prefetchToggle.hidden = count !== null || (!background && !paused)
     prefetchToggle.textContent = background ? '暂停预查' : '继续预查'
-    prefetchStatus.textContent = message + ' · ' + data.seedCount + ' / ' + data.originals.length + ' 首'
+    if (count !== null) {
+      message = count ? '下一批已备好 · ' + count + ' 首' : '暂未找到新歌，可调整筛选条件。'
+      prefetchProgress.max = 1
+      prefetchProgress.value = 1
+    } else if (state.needsScan) {
+      message += ' · ' + data.seedCount + ' / ' + data.originals.length + ' 首原曲'
+      prefetchProgress.max = data.originals.length
+      prefetchProgress.value = data.seedCount
+    } else if (paused) {
+      prefetchProgress.value = 0
+    } else {
+      prefetchProgress.removeAttribute('value')
+    }
+    prefetchStatus.textContent = message
+    $('nextBatch').title = message
+  }
+  function schedulePreparation() {
+    clearTimeout(startTimer)
+    if (signal.aborted || refill || background || paused) return
+    showPreparation('正在准备下一批')
+    // Let the current list paint first. Only a new batch or changed rules
+    // can schedule another run, never a completed prefetch or a song pick.
+    startTimer = setTimeout(prepare, 80)
   }
   async function prepare() {
-    if (signal.aborted || refill || background || !state.needsScan) return
+    if (signal.aborted || refill || background || state.preparedCount !== null) return
+    paused = false
     const job = new AbortController()
     background = job
-    showPreparation('正在后台预查')
-    let status = '原曲已查完'
+    showPreparation('正在准备下一批')
+    let status
     try {
       await state.prefetch({
-        api: prefetchSimilar, signal: job.signal,
+        api: prefetchCatalog, signal: job.signal,
         onProgress({ label }) {
           if (background !== job || job.signal.aborted) return
-          showPreparation(label.includes('等待') ? label : '正在后台预查')
+          showPreparation(label.includes('等待') ? label : '正在准备下一批')
         },
       })
     } catch (error) {
       // An earlier read must not interrupt an active filter, dialog or write.
       // A foreground retry will check the current session if it has expired.
+      if (!refill) paused = true
       status = job.signal.aborted ? '预查已暂停' : error.status === 429
         ? '预查已限流，请稍后继续' : '预查中断，可继续'
     } finally {
@@ -293,6 +316,7 @@ export async function openDiscovery(options) {
     state.refresh(reset)
     notice.textContent = removedNote(before - state.size)
     render()
+    schedulePreparation()
   }
   function removedNote(count) {
     return count ? '已取消勾选 ' + count + ' 首不符合条件的推荐。' : ''
@@ -348,6 +372,7 @@ export async function openDiscovery(options) {
     clearTimeout(startTimer)
     background?.abort()
     refill?.abort()
+    state.discardPreparation()
     if (manualDialog && !manualDialog.aborted) closeDialog()
     hiddenSongs.clear()
     hiddenArtists.clear()
@@ -370,6 +395,7 @@ export async function openDiscovery(options) {
         note = applyFilters()
         selectedOnly = false
         render()
+        schedulePreparation()
       } catch (error) {
         if (signal.aborted) return
         if (error.status === 401 || error.status === 409) return expired(error)
@@ -388,6 +414,7 @@ export async function openDiscovery(options) {
     const removed = applyFilters()
     updateControls()
     render()
+    schedulePreparation()
     notice.textContent = message + removed
     toast(message + removed)
   }
@@ -435,7 +462,11 @@ export async function openDiscovery(options) {
   $('nextBatch').onclick = async () => {
     if (refill || state.filtering || signal.aborted || selectedOnly) return
     clearTimeout(startTimer)
+    const ready = state.preparedCount !== null
+    let advanced = false
+    paused = false
     prefetchBox.hidden = true
+    prefetchStatus.textContent = $('nextBatch').title = ''
     refill = new AbortController()
     try {
       const pending = state.nextBatch({ api, signal: refill.signal, onProgress({ stage, label, done, total }) {
@@ -448,9 +479,10 @@ export async function openDiscovery(options) {
           notice.textContent = label + ' · ' + done + ' / ' + total + ' 首原曲'
         } else notice.textContent = '正在补充推荐 · ' + label + '…'
       } })
-      lockControls()
+      if (!ready) lockControls()
       const { changed, removed, failed } = await pending
       if (signal.aborted) return
+      advanced = changed
       const message = changed ? '第 ' + state.number + ' 批 · ' + state.batch.length +
         ' 首新推荐 · 参考 ' + state.sourceCount + ' 首原曲。'
         : state.canExplore ? '这次没找到符合条件的新歌，可再换一批。'
@@ -461,6 +493,7 @@ export async function openDiscovery(options) {
     } catch (error) {
       if (signal.aborted) return
       if (error.status === 401 || error.status === 409) return expired(error)
+      paused = true
       notice.textContent = refill.signal.aborted ? '已取消查找，保留当前歌曲。'
         : error.status === 429 ? '请求过于频繁，保留当前歌曲，请稍等一分钟再试。'
         : '暂时无法补充推荐，保留当前歌曲，请稍后重试。'
@@ -470,7 +503,8 @@ export async function openDiscovery(options) {
       refill = null
       if (!signal.aborted) {
         scan.hidden = true
-        if (state.needsScan) showPreparation('预查已暂停')
+        if (paused) showPreparation('预查已暂停')
+        else if (advanced) schedulePreparation()
         updateCoverage()
         lockControls()
       }
@@ -493,6 +527,5 @@ export async function openDiscovery(options) {
     $(key).onchange = () => { prefs[key] = $(key).checked; changeBatch() }
   }
   render()
-  // Give the first page a chance to paint before requesting more metadata.
-  if (needsPreparation) startTimer = setTimeout(prepare, 0)
+  schedulePreparation()
 }
