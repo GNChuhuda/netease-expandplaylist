@@ -68,9 +68,16 @@ export async function openPicker(options) {
   }
   const result = cache.result
   const notes = []
+  const draft = cache.draft
   if (!cache.selection) {
-    cache.selection = createSelection(result)
-    if (cache.previousPicks) {
+    cache.selection = createSelection(result, draft?.selectedIds)
+    if (draft) {
+      const removed = draft.selectedCount - cache.selection.size
+      notes.push('已从草稿恢复 ' + cache.selection.size + ' 首勾选。' +
+        (removed ? '另有 ' + removed + ' 首不在可选范围内，已跳过。' : ''))
+      delete cache.draft
+      delete cache.previousPicks
+    } else if (cache.previousPicks) {
       cache.selection.setMany(cache.previousPicks, true)
       const removed = cache.previousPicks.length - cache.selection.size
       if (removed) notes.push('已取消 ' + removed + ' 首不再扩展的歌曲。')
@@ -119,7 +126,7 @@ export async function openPicker(options) {
   const query = $('pickQuery')
   const all = $('pickAll')
   const state = cache.pickerView ??= {
-    kind: 'all', query: '', view: 'songs', pages: { songs: 0, albums: 0 }, expanded: new Set(),
+    kind: 'all', query: '', view: draft?.view || 'songs', pages: { songs: 0, albums: 0 }, expanded: new Set(),
   }
   query.value = state.query
   let matches = [], groups = []

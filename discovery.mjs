@@ -1,4 +1,4 @@
-import { readOriginals, throwIfAborted, wait } from './expand.mjs'
+import { isBackingTrack, readOriginals, throwIfAborted, wait } from './expand.mjs'
 import { chooseSeeds, isExcluded, rankBatch } from './recommend.mjs'
 import { evaluateCase, splitAlbums } from './evaluation.mjs'
 import { balancePreferences, needsBalance, summarizeBalance } from './balance.mjs'
@@ -265,7 +265,7 @@ export const defaultPreferences = Object.freeze({
   recentPercent: null, lowPercent: null, profile: 'default',
 })
 
-export function createDiscovery(data, { preferences, exclusions } = {}) {
+export function createDiscovery(data, { preferences, exclusions, draft } = {}) {
   const picked = new Map()
   // A pick belongs to its original batch even if a manual exclusion later
   // hides that row. Unchecking from the selected list uses the same batch.
@@ -283,6 +283,14 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   const history = []
   let position = 0
   let batch = []
+  // A restored latest batch is already a viewed page. Settings chosen on
+  // import apply to future results, just like edits made while reviewing.
+  let restoredLatest
+  function latest() {
+    return restoredLatest ?? {
+      songs: batch, balance: balancePreferences(options), profile: profileKey(options.profile),
+    }
+  }
   let visible = []
   let loading = false
   let scan
@@ -408,10 +416,10 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     exclusions = nextSettings.exclusions
     nextSettings = undefined
   }
-  function countPick(id) {
+  function countPick(id, index = position) {
     if (pickedAt.has(id)) return
-    pickedAt.set(id, position)
-    pickCounts[position] = (pickCounts[position] || 0) + 1
+    pickedAt.set(id, index)
+    pickCounts[index] = (pickCounts[index] || 0) + 1
   }
   function showPage(index) {
     position = index
@@ -428,21 +436,21 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     prepared = undefined
     if (reset) {
       commitSettings()
+      restoredLatest = undefined
       seen.clear()
       displayed.clear()
       history.length = 0
       pickedAt.clear()
       pickCounts.length = 0
     }
-    batch = rank(seen).songs
-    showPage(history.length)
+    if (!restoredLatest) batch = rank(seen).songs
+    showPage(restoredLatest ? position : history.length)
     return visible
   }
   function advance(previous, result) {
     if (!result.songs.length) return false
-    if (batch.length || displayed.size) history.push({
-      songs: batch, balance: balancePreferences(options), profile: profileKey(options.profile),
-    })
+    if (restoredLatest || batch.length || displayed.size) history.push(latest())
+    restoredLatest = undefined
     commitSettings()
     seen = previous
     displayed.clear()
@@ -462,9 +470,32 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     prepared = staged = undefined
     return { changed: advance(previous, result), failed }
   }
-  refresh()
+  if (draft) {
+    const originals = new Set([...data.originals.map(s => Number(s.id)), ...(data.unavailableIds || []).map(Number)])
+    const eligible = song => !originals.has(song.id) && !isBackingTrack(song)
+    for (const song of draft.picked) {
+      if (!eligible(song)) continue
+      picked.set(song.id, song)
+      // Picks can outlive a batch reset or disappear from a filtered page.
+      seen.set(song.id, song.seedId)
+    }
+    for (const page of draft.batches) {
+      const songs = page.songs.filter(eligible)
+      for (const song of songs) {
+        if (picked.has(song.id)) countPick(song.id, history.length)
+        seen.set(song.id, song.seedId)
+      }
+      history.push({ ...page, songs })
+    }
+    restoredLatest = history.pop()
+    batch = restoredLatest.songs
+    showPage(draft.number - 1)
+  } else refresh()
   return {
-    options, data, picked, includeOriginals: false, filtering: false,
+    options, data, picked, includeOriginals: draft?.includeOriginals ?? false, filtering: false,
+    draftSnapshot() {
+      return { batches: [...history, latest()], number: position + 1, preferences: nextSettings?.preferences || options }
+    },
     queueSettings(preferences, rules = nextSettings ? nextSettings.exclusions : exclusions) {
       nextSettings = { preferences: { ...(nextSettings?.preferences || options), ...preferences }, exclusions: rules }
       prepared = undefined
@@ -472,7 +503,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     get settingsPending() { return !!nextSettings },
     setManual(songIds, artistIds) {
       manual = songIds.size || artistIds.size ? { songIds, artistIds } : undefined
-      if (this.hasForward) {
+      if (this.hasForward || restoredLatest) {
         // While browsing, hide explicit exclusions without refilling or
         // reordering any saved batch, including the latest one.
         prepared = undefined
@@ -486,9 +517,9 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     get size() { return picked.size },
     pickedInBatch(number) { return pickCounts[number - 1] || 0 },
     get batch() { return visible },
-    get profile() { return history[position]?.profile ?? profileKey(options.profile) },
+    get profile() { return (history[position] ?? latest()).profile },
     get balancePreferences() {
-      return history[position] ? history[position].balance : balancePreferences(options)
+      return (history[position] ?? latest()).balance
     },
     get balanceSummary() {
       return this.balancePreferences ? summarizeBalance(visible) : null

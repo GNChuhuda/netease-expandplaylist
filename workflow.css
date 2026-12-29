@@ -1,0 +1,67 @@
+/* Signed-in workflows. Controls remain operable on narrow screens. */
+#modes {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.mode-bar { flex-wrap: wrap; gap: 12px 18px; }
+#modeHint { flex: 1 1 260px; }
+.file-tools, .resume-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 12px;
+}
+.file-tools button { font-size: 14px; color: var(--soft); min-height: 32px; }
+.file-tools button:hover, #appendChoice { color: #b42d28; }
+.file-tools .icon { color: #c73731; }
+.wide-report { grid-column: 1 / -1; min-width: 0; }
+#saveDraft { margin-top: 10px; width: 100%; }
+.actions { flex-wrap: wrap; }
+#content .checkpoint {
+  display: flex;
+  align-items: flex-start;
+  border-radius: 12px;
+  background: #f6f7fa;
+  margin: 14px 0;
+  padding: 12px 14px;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.checkpoint input { flex: none; accent-color: var(--red); width: 17px; height: 17px; margin-top: 3px; }
+.checkpoint small { display: block; font-size: 13px; color: var(--soft); margin-top: 3px; }
+.target-field { display: grid; gap: 8px; font-weight: 600; margin-top: 16px; }
+.target-field input, .target-field select {
+  font: inherit; font-weight: 400; color: var(--ink); width: 100%;
+  min-width: 0; padding: 9px 12px; border: 1px solid #d9dde3; border-radius: 10px;
+}
+.target-field option { padding: 9px 4px; }
+.target-field option:checked { background-color: var(--light-red); color: #aa312b; }
+#targetHint { font-size: 13px; margin-top: 6px; }
+.resume-more { margin-top: 12px; }
+.resume-more summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+#pendingIds { font-size: 14px; color: var(--soft); line-height: 1.9; }
+.history-item { flex-wrap: wrap; }
+.resume-actions { margin: 0 0 0 auto; gap: 8px; }
+.resume-actions button { min-height: 36px; font-size: 13px; padding: 6px 14px; }
+@media (max-width: 680px) {
+  #modeHint { flex: initial; }
+  #modes button { padding: 0 3px; font-size: 14px; }
+  #modes .icon { display: none; }
+  #modes { width: 100%; }
+  .file-tools { margin-top: 6px; gap: 14px; }
+  .file-tools button { font-size: 13px; gap: 4px; }
+  .file-tools .icon { width: 16px; }
+}
+@media (max-width: 410px) {
+  #modes { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #modes button { grid-column: span 2; }
+  #modes button:nth-child(n+4) { grid-column: span 3; }
+}
+@media (max-width: 540px) {
+  .actions { gap: 8px; }
+  .actions button { flex: 1 1 auto; min-height: 40px; padding-inline: 10px; }
+  .actions button:nth-child(3) { flex-basis: 100%; }
+  .resume-actions { flex-basis: 100%; }
+}

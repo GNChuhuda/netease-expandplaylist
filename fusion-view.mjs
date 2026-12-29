@@ -111,6 +111,11 @@ export function createFusionView(changed) {
   }
   return {
     has, toggle, render, reset,
+    restore(sources, action, weights) {
+      operation = action
+      rows = sources.map((item,i) => ({ item, weight: action === 'mix' ? 100 / sources.length : weights[i] }))
+      render()
+    },
     get size() { return rows.length },
     get recommends() { return isRecommendation(operation) },
   }

@@ -4,6 +4,10 @@ import {
   escape,
   api,
   probeConnection,
+  hasBackup,
+  currentLine,
+  pickLoginLine,
+  download,
   setApiAccount,
   cover,
   closeDialog,
@@ -19,6 +23,8 @@ import { preview } from './preview.mjs'
 import { openPicker } from './picker.mjs'
 import { ALBUM_TYPES } from './expand.mjs'
 import { createFusionView } from './fusion-view.mjs'
+import { serializeDraft, readDraft } from './drafts.mjs'
+import { importResume, resumeRecord, saveResume } from './transfer-view.mjs'
 
 document
   .querySelectorAll('[data-icon]')
@@ -87,7 +93,7 @@ function page() {
     else link.removeAttribute('aria-current')
   }
   if (history) {
-    if (recommending() && !$('picker').hidden) showLibrary()
+    if ((recommending() || mode === 'report') && !$('picker').hidden) showLibrary()
     showHistory()
   }
   window.scrollTo(0, 0)
@@ -192,6 +198,13 @@ function activeSelection() {
   return recommending() ? previewCache?.discovery : previewCache?.selection
 }
 function updatePreview() {
+  $('saveDraft').hidden = mode === 'report' || mode === 'full' || $('picker').hidden || !activeSelection()?.size
+  $('importDraft').disabled = $('importResume').disabled = loading
+  if (mode === 'report') {
+    $('toSettings').hidden = true
+    $('preview').disabled = true
+    return
+  }
   if (mode === 'fusion' && $('picker').hidden) {
     $('preview').disabled = loading || !selected?.fusion
     $('previewLabel').textContent = fusion.recommends ? '设置推荐偏好' : '预览融合结果'
@@ -222,6 +235,7 @@ function updatePreview() {
 function showLibrary(scroll = false) {
   pickerRequest?.abort()
   pickerRequest = null
+  if (previewCache?.changedSource) previewCache = {albumTypes:enabledAlbums(), albumCache:new Map()}
   albumTypes.disabled = false
   $('picker').replaceChildren()
   $('picker').hidden = true
@@ -238,7 +252,7 @@ function showPicker(scroll = true) {
   $('fusionControls').hidden = true
   $('picker').hidden = false
   updatePreview()
-  $('picker').setAttribute('aria-label', recommending() ? '智能推荐' : '自选歌曲')
+  $('picker').setAttribute('aria-label', mode === 'report' ? '歌单分析' : recommending() ? '智能推荐' : '自选歌曲')
   const options = {
     source: selected,
     cache: previewCache,
@@ -247,7 +261,15 @@ function showPicker(scroll = true) {
     change: () => showLibrary(true),
     changed: updatePreview,
   }
-  if (recommending()) {
+  if (mode === 'report') {
+    $('picker').textContent = '正在打开歌单分析…'
+    import('./report.mjs').then(({ openReport }) => {
+      if (!options.signal.aborted) return openReport(options)
+    }).catch(() => {
+      if (!options.signal.aborted) $('picker').replaceChildren(
+        empty('无法打开歌单分析，请重试。', 'alert', '返回歌单', options.change))
+    })
+  } else if (recommending()) {
     // Don't make QR sign-in wait for the recommendation and evaluation code.
     $('picker').textContent = '正在打开智能推荐…'
     import('./discover-view.mjs')
@@ -277,11 +299,16 @@ function switchMode(next) {
   }
   const rename = $('name').value === suggestedName(selected)
   mode = next
-  albumTypes.hidden = mode === 'discover' || mode === 'fusion'
+  albumTypes.hidden = !['full', 'custom'].includes(mode)
+  $('settings').hidden = $('fileTools').hidden = mode === 'report'
+  $('picker').classList.toggle('wide-report', mode === 'report')
+  $('library').classList.toggle('wide-report', mode === 'report')
   for (const button of $('modes').children)
     button.setAttribute('aria-pressed', button.dataset.mode === mode)
-  $('modeHint').textContent = mode === 'fusion'
-    ? '选两张或更多歌单。确认后只建新歌单，原歌单保持不变。'
+  $('modeHint').textContent = mode === 'report'
+    ? '选一张歌单查看年代、热度和歌手分布。分析只读取数据。'
+    : mode === 'fusion'
+    ? '选择两张或更多歌单，整理已有歌曲或一起推荐。'
     : mode === 'discover'
     ? '选好歌单和筛选条件，再点「开始智能推荐」。默认跳过原专辑。'
     : mode === 'custom'
@@ -411,7 +438,7 @@ function expired(error, writing = false) {
   if (writing) {
     dialog(
       '写入中断',
-      `<p>${reason}请先在网易云音乐中检查新歌单，避免重复创建。</p>`,
+      `<p>${reason}请先核对目标歌单。若已下载续写文件，重新登录后可导入补缺。</p>`,
       [['知道了']],
     )
   } else toast(reason)
@@ -435,7 +462,7 @@ window.addEventListener('pagehide', () => {
   if (user) logout()
   else {
     discardDialog()
-    if (pendingLogin) api('logout').catch(() => {})
+    if (pendingLogin?.requested) api('logout').catch(() => {})
     resetQr('请刷新二维码，重新扫码登录', 'qr')
   }
 })
@@ -489,7 +516,8 @@ async function diagnose(allowRetry = false) {
     service: '已连到扫码服务，但服务响应异常。请稍后再试。',
     limited: '请求过于频繁。请等一分钟后再刷新二维码。',
     config: '请从拾音的 GitHub Pages 正式网址打开页面，并检查是否允许连接扫码服务。',
-    network: '当前网络未能连接扫码服务（workers.dev）。可切换到手机热点，再点「检测连接」。',
+    network: hasBackup ? '两条扫码线路都未连通。请稍后点「检测连接」重试。'
+      : '未能连接扫码服务（workers.dev）。可切换到手机热点，再点「检测连接」。',
   }
   result.textContent = status === 'network' && navigator.onLine === false
     ? '浏览器显示当前已离线。请恢复网络，再点「检测连接」。'
@@ -507,12 +535,12 @@ function resetQr(message, symbol = 'alert') {
   $('login').disabled = false
 }
 
-async function login(allowRetry = true) {
+async function login(allowRetry = true, avoid) {
   if (user || document.hidden) return
   clearConnectionCheck()
   firstVisit = false
   // A previous QR response can arrive late. Start with a fresh tab identifier.
-  if (pendingLogin) api('logout').catch(() => {})
+  if (pendingLogin?.requested) api('logout').catch(() => {})
   pendingLogin?.abort()
   setApiAccount(null)
   const flow = new AbortController()
@@ -523,7 +551,9 @@ async function login(allowRetry = true) {
   $('qrImage').innerHTML = '<span class="spinner"></span>'
   let displayed = false
   function connectionFailed() {
+    const failed = currentLine()
     resetQr(displayed ? '未能确认扫码状态，请先检查手机上的登录结果' : '获取二维码超时或连接中断')
+    if (hasBackup && !displayed && allowRetry && !document.hidden) return login(false, failed)
     diagnose(allowRetry && !displayed)
   }
   async function requestQr(method) {
@@ -537,6 +567,18 @@ async function login(allowRetry = true) {
     }
   }
   try {
+    if (hasBackup) {
+      $('qrState').textContent = avoid ? '正在尝试另一条扫码线路…' : '正在选择扫码线路…'
+      const status = await pickLoginLine(signal, avoid)
+      if (signal.aborted) return
+      if (status !== 'ok') {
+        resetQr(status === 'limited' ? '请求频繁，请稍后重试' : '暂时无法连接扫码服务')
+        $('connectionTest').hidden = false
+        return
+      }
+      $('qrState').textContent = '正在获取二维码…'
+    }
+    flow.requested = true
     const { image } = await requestQr('qr')
     if (signal.aborted) return
     if (!/^data:image\/(png|svg\+xml)[;,]/.test(image))
@@ -549,7 +591,7 @@ async function login(allowRetry = true) {
     img.src = image
     $('qrImage').replaceChildren(img)
     displayed = true
-    $('qrState').textContent = '请扫码登录'
+    $('qrState').textContent = hasBackup && currentLine().endsWith('.pages.dev') ? '请扫码登录 · 备用线路' : '请扫码登录'
     $('login').disabled = false
     while (!signal.aborted) {
       await new Promise((resolve) => setTimeout(resolve, 2500))
@@ -595,6 +637,7 @@ $('settingsForm').onsubmit = (event) => {
   const selection = activeSelection()
   if (custom && (!selection?.size || $('picker').hidden)) return
   preview({
+    user, playlists,
     source: selected,
     name: $('name').value.trim(),
     privacy: Number(new FormData(event.target).get('privacy')),
@@ -608,15 +651,104 @@ $('settingsForm').onsubmit = (event) => {
 
 $('help').onclick = () => $('userGuide').showModal()
 
-function saveRecord(record) {
-  records = [record, ...records].slice(0, 20)
-  if (record.newPlaylistId) {
+// Save on explicit request only. Never persist a session or account filters.
+$('saveDraft').onclick = () => {
+  const owner = user, state = previewCache, controller = pickerRequest
+  if (!owner || !activeSelection()?.size || !controller) return
+  const valid = () => user === owner && state === previewCache && !controller.signal.aborted
+  const signal = dialog('保存选歌草稿',
+    '<p>在本机下载 JSON 文件，保留来源歌单、勾选和设置。推荐草稿还会保存已看批次及曲目信息。</p>' +
+    '<p>不保存登录凭证或账号过滤记录。文件未加密，仅供自己使用，请勿分享。</p>',
+    [['取消'], ['下载草稿', async () => {
+      if (!valid() || signal.aborted) return
+      try {
+        const text = await serializeDraft({ user, mode, source: selected, cache: state, name: $('name').value })
+        if (!valid() || signal.aborted) return
+        download(text, 'shiyin-draft.json')
+        closeDialog()
+      } catch (error) {
+        if (valid() && !signal.aborted) dialog('无法保存草稿', '<p>' + escape(error.message) + '</p>', [['知道了']])
+      }
+    }, 'primary']])
+}
+
+async function restoreDraft(file) {
+  const owner = user, library = playlists
+  const loading = dialog('读取选歌草稿', '<p>正在本机核对账号与来源歌单…</p>', [['取消']])
+  let draft
+  try {
+    draft = await readDraft({user:owner, playlists:library, file})
+  } catch (error) {
+    if (!loading.aborted) dialog('无法恢复草稿', '<p>' + escape(error.message) + '</p>', [['知道了']])
+    return
+  }
+  if (loading.aborted || user !== owner || playlists !== library) return
+  const confirm = dialog('恢复选歌草稿',
+    '<p>「' + escape(draft.name || draft.sources[0].name) + '」 · ' + draft.sources.length +
+      ' 张来源歌单 · 已选 ' + draft.selectedCount + ' 首。</p>' +
+    '<p>恢复会替换当前选歌，默认仅自己可见。请只导入你自己保存的可信文件。</p>' +
+    (draft.mode === 'custom' ? '<p>重新读取原歌单，无法匹配的勾选会跳过。</p>'
+      : '<p>账号过滤默认关闭。核对推荐设置后点「开始智能推荐」恢复已看批次和勾选。</p>'),
+    [['取消'], ['恢复草稿', () => {
+      if (confirm.aborted || user !== owner || playlists !== library) return
+      closeDialog()
+      chosen = false
+      switchMode(draft.mode)
+      for (const input of albumTypes.querySelectorAll('input')) input.checked = draft.albumTypes.includes(input.value)
+      if (draft.mode === 'fusion') fusion.restore(draft.sources, draft.operation, draft.weights)
+      else select(draft.sources[0])
+      previewCache.draft = draft
+      for (const button of document.querySelectorAll('input[name="privacy"]')) button.checked = button.value === '10'
+      $('name').value = draft.name || suggestedName(selected)
+      countName()
+      resetSearch()
+      chosen = true
+      showPicker()
+    }, 'primary']])
+}
+for (const [button, field] of [['importDraft','draftFile'], ['importResume','resumeFile']]) {
+  $(button).onclick = () => { if (user && !loading) $(field).click() }
+  $(field).onchange = () => {
+    const file = $(field).files?.[0]
+    $(field).value = ''
+    if (!file || !user || loading) return
+    if (field === 'draftFile') return restoreDraft(file)
+    return importResume({user, playlists, expired, save:saveRecord}, file)
+  }
+}
+
+function saveRecord(record, previous) {
+  // Retain the entire original plan even when only the final batch needed
+  // recovery. A second interruption must not erase the earlier song IDs.
+  const entry = previous && record.append && !record.verified ? {
+    ...previous,
+    time: record.time, name: record.name, privacy: record.privacy,
+    written: previous.totalSongs - (record.totalSongs - record.written),
+    verified: record.written === record.totalSongs,
+  } : record
+  records = [entry, ...records.filter(r => r !== previous)].slice(0, 20)
+  const target = playlists.find(p => Number(p.id) === record.newPlaylistId)
+  if (record.append || record.verified) {
+    if (target) {
+      target.count = record.verified ? record.verifiedCount ?? Math.max(target.count, record.totalSongs)
+        : (record.initialCount ?? target.count) + (record.added || 0)
+      renderPlaylists()
+      if (previewCache && (Number(selected?.id) === record.newPlaylistId ||
+          selected?.fusion?.sources.some(s => Number(s.id) === record.newPlaylistId))) {
+        // Do not invalidate a visible picker: keep its active selections.
+        // Re-read the changed source when leaving the picker or previewing again.
+        if ($('picker').hidden) previewCache = {albumTypes:enabledAlbums(), albumCache:new Map()}
+        else previewCache.changedSource = true
+      }
+    }
+  } else if (record.newPlaylistId && !target) {
     playlists.unshift({
       id: record.newPlaylistId,
       name: record.name,
-      cover: selected.cover,
+      cover: record.cover,
       count: record.written,
       owned: true,
+      appendable: true,
       private: record.privacy === 10,
     })
     renderPlaylists()
@@ -648,7 +780,7 @@ function showHistory() {
       hour12: false,
     })} · ${
       record.written === record.totalSongs
-        ? '已添加 ' + record.totalSongs + ' 首'
+        ? record.verified ? '已核对，曲目齐全' : record.append ? '已追加 ' + record.added + ' 首' : '已添加 ' + record.totalSongs + ' 首'
         : '部分写入 ' +
           record.written +
           '/' +
@@ -657,6 +789,15 @@ function showHistory() {
     }</span></div>
     ${backupButtons()}${playlistLink(record.newPlaylistId)}`
     bindBackup(row, record)
+    if (record.written < record.totalSongs) {
+      const recovery = document.createElement('div')
+      recovery.className = 'resume-actions'
+      recovery.innerHTML = '<button class="secondary">下载续写文件</button><button class="primary">核对续写</button>'
+      recovery.firstElementChild.onclick = () => saveResume(user, record.newPlaylistId, record.songIds,
+        {get aborted() {return !records.includes(record)}}).catch(() => toast('续写文件保存失败，请重试。'))
+      recovery.lastElementChild.onclick = () => resumeRecord({user, playlists, expired, save:saveRecord}, record)
+      row.append(recovery)
+    }
     list.append(row)
   }
 }
