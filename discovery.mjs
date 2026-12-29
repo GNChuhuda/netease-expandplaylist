@@ -245,6 +245,10 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   let seen = new Map()
   const displayed = new Map()
   const options = { ...defaultPreferences, ...preferences }
+  // Keep the displayed batch's rules separate from pending edits. In
+  // particular, picking a song still uses the displayed batch's allowed IDs.
+  let nextSettings
+  let manual
   let batch = []
   let allowed
   let loading = false
@@ -265,7 +269,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   }
   function planBatch() {
     const previous = past()
-    const result = rank(previous, true, staged.evidence)
+    const result = rank(previous, true, staged.evidence, nextSettings)
     return { previous, result, failed: staged.failed || 0 }
   }
   async function build(job, delay) {
@@ -287,7 +291,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     const rows = plan.result.songs
     // A tighter filter can invalidate every song from a previously staged
     // page. Keep that metadata, but allow one more lookup under the new rules.
-    const needsMore = rows.length < options.limit || needsVariety(rows)
+    const needsMore = rows.length < (nextSettings?.preferences || options).limit || needsVariety(rows)
     if (staged.continuation && (!rows.length || (!staged.supplemented && needsMore))) {
       let extra
       try {
@@ -344,10 +348,16 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       signal?.removeEventListener('abort', stop)
     }
   }
-  function rank(previous, mix = previous.size > 0, evidence = data.evidence) {
+  function rank(previous, mix = previous.size > 0, evidence = data.evidence, settings) {
     const seedExposure = new Map()
     for (const seed of previous.values()) seedExposure.set(seed, (seedExposure.get(seed) || 0) + 1)
-    return rankBatch({ ...data, evidence, ...options, exclusions, seenIds: previous.keys(),
+    const rules = settings ? settings.exclusions : exclusions
+    const combined = manual ? {
+      ...rules,
+      songIds: new Set([...(rules?.songIds || []), ...manual.songIds]),
+      artistIds: new Set([...(rules?.artistIds || []), ...manual.artistIds]),
+    } : rules
+    return rankBatch({ ...data, evidence, ...(settings?.preferences || options), exclusions: combined, seenIds: previous.keys(),
       seedExposure: mix ? seedExposure : undefined })
   }
   function needsVariety(rows) {
@@ -363,9 +373,16 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     batch = result.songs
     return batch
   }
+  function commitSettings() {
+    if (!nextSettings) return
+    Object.assign(options, nextSettings.preferences)
+    exclusions = nextSettings.exclusions
+    nextSettings = undefined
+  }
   function refresh(reset = false) {
     prepared = undefined
     if (reset) {
+      commitSettings()
       seen.clear()
       displayed.clear()
       number = 1
@@ -374,10 +391,14 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   }
   function advance(previous, result) {
     if (!result.songs.length) {
+      // No switch took place. The old batch and its picks remain usable
+      // even when the pending filters exclude every song on screen.
+      if (nextSettings) return false
       // An extra source can reveal blocked credits even without a new batch.
       apply({ ...result, songs: batch.filter(s => result.allowed.has(Number(s.id))) })
       return false
     }
+    commitSettings()
     if (batch.length || displayed.size) number++
     seen = previous
     displayed.clear()
@@ -403,6 +424,17 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   refresh()
   return {
     options, data, picked, includeOriginals: false, filtering: false,
+    queueSettings(preferences, rules) {
+      nextSettings = { preferences: { ...options, ...preferences }, exclusions: rules }
+      prepared = undefined
+    },
+    get settingsPending() { return !!nextSettings },
+    setManual(songIds, artistIds) {
+      const previous = picked.size
+      manual = songIds.size || artistIds.size ? { songIds, artistIds } : undefined
+      refresh()
+      return previous - picked.size
+    },
     setExclusions(next) {
       const previous = picked.size
       exclusions = next
@@ -421,6 +453,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     discardPreparation() {
       scan?.controller.abort()
       prepared = staged = undefined
+      nextSettings = manual = undefined
     },
     markDisplayed() {
       // A rank computed before the first render is not a view. Remember only
