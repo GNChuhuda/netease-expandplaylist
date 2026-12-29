@@ -127,7 +127,7 @@ export async function openDiscovery(options) {
         <label><input type="checkbox" id="excludeAlbums" />跳过原专辑</label>
         <label><input type="checkbox" id="onlyNewArtists" />只看原歌单外的歌手</label>
       </div>
-      <p class="rec-note">换批保留勾选，剩余歌曲不足时会继续查找。想重新浏览，请点「回到首批」。</p>
+      <p class="rec-note">首次换批会先逐首查完整张歌单，大歌单可能需要几分钟。可取消后续查，已选歌曲会保留。</p>
       <fieldset class="rec-filters" id="recFilters">
         <legend>${icon('shield')}按我的账号排除</legend>
         <p class="rec-note" id="recScope">勾选才通过拾音云端查询对应记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。</p>
@@ -158,6 +158,7 @@ export async function openDiscovery(options) {
       <button class="subtle" id="nextBatch">${icon('refresh')}换一批</button>
       <button class="subtle" id="firstBatch" hidden>回到首批</button>
       <button class="subtle" id="stopBatch" hidden>取消查找</button>
+      <progress id="scanProgress" hidden aria-label="原曲查询进度"></progress>
       <span id="recNotice" role="status"></span>
     </div>
     <ul id="pickList" class="rec-list"></ul>
@@ -177,6 +178,11 @@ export async function openDiscovery(options) {
   let refill
   let manualDialog
   const notice = $('recNotice')
+  const scan = $('scanProgress')
+  function updateCoverage() {
+    $('pickInfo').textContent = source.name + ' · 相似歌曲已查 ' + data.seedCount + ' / ' +
+      data.originals.length + ' 首原曲 · 本批参考 ' + state.sourceCount + ' 首'
+  }
   const all = $('recAll')
   const list = $('pickList')
   const range = $('exploration')
@@ -196,12 +202,11 @@ export async function openDiscovery(options) {
   function render() {
     const rows = shown()
     if (!selectedOnly) state.markDisplayed()
-    $('pickInfo').textContent = source.name + ' · ' + data.originals.length + ' 首原曲 · ' +
-      data.seedCount + ' 首代表曲'
+    updateCoverage()
     $('showBatch').setAttribute('aria-pressed', !selectedOnly)
     $('showPicked').setAttribute('aria-pressed', selectedOnly)
     $('nextBatch').hidden = selectedOnly
-    $('nextBatch').disabled = !!refill || state.filtering || (!state.batch.length && !data.continuation)
+    $('nextBatch').disabled = !!refill || state.filtering || (!state.batch.length && !state.canExplore)
     $('firstBatch').hidden = selectedOnly || !state.hasPrevious
     $('recAllText').textContent = selectedOnly ? '全部已选' : '全选本批'
     list.innerHTML = rows.map((song, index) => `
@@ -218,14 +223,14 @@ export async function openDiscovery(options) {
         '" aria-label="听过了，排除《' + escape(song.name) + '》或其歌手">听过了</button>'}</li>`).join('')
     if (!rows.length) {
       const li = document.createElement('li')
-      li.append(empty(selectedOnly ? '还没有勾选歌曲。' : data.continuation
+      li.append(empty(selectedOnly ? '还没有勾选歌曲。' : state.canExplore
         ? '暂无符合条件的歌曲，点「换一批」继续找歌。'
         : '没有更多符合条件的歌曲。可调整筛选条件或换一张歌单。'))
       list.append(li)
     }
     $('recFoot').textContent = selectedOnly ? '已选会跨批保留。取消勾选可移除歌曲。'
       : '第 ' + state.number + ' 批共 ' + rows.length + ' 首，其中 ' + rows.filter(s => s.newArtist).length +
-        ' 首来自原歌单未出现的歌手。' + (rows.length < prefs.limit && data.continuation ? '点「换一批」可继续查找。' : '')
+        ' 首来自原歌单未出现的歌手。' + (rows.length < prefs.limit && state.canExplore ? '点「换一批」可继续查找。' : '')
     update()
   }
   function changeBatch(reset = false) {
@@ -258,7 +263,7 @@ export async function openDiscovery(options) {
     const busy = state.filtering || !!refill
     for (const control of [...controls, range, limit, $('excludeAlbums'), $('onlyNewArtists'),
       $('firstBatch'), $('clearManual'), $('evaluate'), $('showPicked'), $('showBatch')]) control.disabled = busy
-    $('nextBatch').disabled = busy || (!state.batch.length && !data.continuation)
+    $('nextBatch').disabled = busy || (!state.batch.length && !state.canExplore)
     $('stopBatch').hidden = !refill
     $('firstBatch').hidden = !!refill || selectedOnly || !state.hasPrevious
     for (const button of list.querySelectorAll('[data-hide]')) button.disabled = busy
@@ -375,14 +380,22 @@ export async function openDiscovery(options) {
     if (refill || state.filtering || signal.aborted || selectedOnly) return
     refill = new AbortController()
     try {
-      const pending = state.nextBatch({ api, signal: refill.signal, onProgress({ label }) {
-        notice.textContent = '正在补充推荐 · ' + label + '…'
+      const pending = state.nextBatch({ api, signal: refill.signal, onProgress({ stage, label, done, total }) {
+        if (signal.aborted) return
+        scan.hidden = stage !== 'coverage'
+        if (!scan.hidden) {
+          scan.max = total
+          scan.value = done
+          updateCoverage()
+          notice.textContent = label + ' · ' + done + ' / ' + total + ' 首原曲'
+        } else notice.textContent = '正在补充推荐 · ' + label + '…'
       } })
       lockControls()
       const { changed, removed, failed } = await pending
       if (signal.aborted) return
-      const message = changed ? '第 ' + state.number + ' 批 · ' + state.batch.length + ' 首新推荐。'
-        : data.continuation ? '这次没找到符合条件的新歌，可再换一批。'
+      const message = changed ? '第 ' + state.number + ' 批 · ' + state.batch.length +
+        ' 首新推荐 · 参考 ' + state.sourceCount + ' 首原曲。'
+        : state.canExplore ? '这次没找到符合条件的新歌，可再换一批。'
         : '符合条件的推荐已看完。可回到首批或调整筛选。'
       notice.textContent = message + (failed ? '部分来源暂不可用。' : '') + removedNote(removed)
       render()
@@ -393,9 +406,15 @@ export async function openDiscovery(options) {
       notice.textContent = refill.signal.aborted ? '已取消查找，保留当前歌曲。'
         : error.status === 429 ? '请求过于频繁，保留当前歌曲，请稍等一分钟再试。'
         : '暂时无法补充推荐，保留当前歌曲，请稍后重试。'
+      if (state.needsScan) notice.textContent += '已查 ' + data.seedCount + ' / ' + data.originals.length +
+        ' 首，点「换一批」续查。'
     } finally {
       refill = null
-      if (!signal.aborted) lockControls()
+      if (!signal.aborted) {
+        scan.hidden = true
+        updateCoverage()
+        lockControls()
+      }
     }
   }
   $('firstBatch').onclick = () => changeBatch(true)

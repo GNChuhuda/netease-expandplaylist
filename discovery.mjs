@@ -5,6 +5,46 @@ import { evaluateCase, splitAlbums } from './evaluation.mjs'
 const valid = id => Number.isSafeInteger(Number(id)) && Number(id) > 0
 const artistIds = song => (song.artists || []).map(a => Number(a.id)).filter(valid)
 
+// Stay below the Worker's 90 discovery requests per minute per tab, including
+// first-batch and evaluation traffic. Store only timestamps, never song IDs.
+const recentRequests = []
+async function pace(signal, onPause) {
+  while (true) {
+    throwIfAborted(signal)
+    const now = Date.now()
+    while (recentRequests.length && recentRequests[0] <= now - 60000) recentRequests.shift()
+    if (recentRequests.length < 84) {
+      recentRequests.push(now)
+      return
+    }
+    const ms = recentRequests[0] + 60000 - now
+    onPause(Math.ceil(ms / 1000))
+    await wait(ms, signal)
+  }
+}
+
+// Start with the same representative tracks as the evaluation. Every other
+// readable ID, including another edition of a track, stays in the queue.
+function planSources(originals, sourceId) {
+  const representatives = chooseSeeds(originals, 12).map(s => Number(s.id))
+  const order = new Set(representatives)
+  for (const song of originals) if (valid(song?.id)) order.add(Number(song.id))
+  return {
+    sourceId: Number(sourceId), round: 0, representatives, order: [...order], relatedCount: 0,
+    artists: new Map(), related: new Map(), pages: new Map(), queried: new Set(),
+  }
+}
+
+function rememberArtists(artists, known, id, songs) {
+  for (const song of songs) {
+    for (const artist of artistIds(song)) {
+      if (known.has(artist)) continue
+      if (!artists.has(artist)) artists.set(artist, new Set())
+      artists.get(artist).add(id)
+    }
+  }
+}
+
 // Preserve the parent cancellation even during slow metadata reads. An
 // individual timeout must never leave the picker spinning for the whole session.
 function timed(api) {
@@ -31,17 +71,15 @@ export async function collectEvidence({
   originals, sourceId, api, signal, onProgress = () => {}, delay = 220, continuation,
 }) {
   // Work on a copy so a cancelled or rate-limited refill can be retried.
-  const plan = continuation ? structuredClone(continuation) : {
-    sourceId: Number(sourceId), round: 0, similarCount: 0, relatedCount: 0,
-    artists: new Map(), related: new Map(), pages: new Map(), queried: new Set(),
-  }
+  const plan = continuation ? structuredClone(continuation) : planSources(originals, sourceId)
   const { artists, related, pages, queried } = plan
   const maximum = continuation ? 10 : 23
-  const seeds = chooseSeeds(originals, continuation ? plan.similarCount + 6 : 12)
-  const fresh = seeds.slice(plan.similarCount)
-  const search = seeds.slice(plan.relatedCount, plan.relatedCount + (continuation ? 1 : 3))
+  const seeds = continuation ? [] : plan.representatives
+  const checked = new Set()
+  const search = plan.order.slice(plan.relatedCount, plan.relatedCount + (continuation ? 1 : Math.min(seeds.length, 3)))
   const evidence = []
   const known = new Set(originals.flatMap(artistIds))
+  const byId = new Map(originals.map(s => [Number(s.id), s]))
   let attempts = 0
   let failed = 0
   const errorsByMethod = new Map()
@@ -51,11 +89,15 @@ export async function collectEvidence({
     throwIfAborted(signal)
     if (errorsByMethod.get(method) >= 3) return []
     if (attempts) await wait(delay, signal)
+    if (delay) await pace(signal, seconds => onProgress({
+      stage: 'candidates', label: '等待查询额度，约 ' + seconds + ' 秒后继续', done: attempts, total,
+    }))
     onProgress({ stage: 'candidates', label, done: attempts++, total })
     try {
       const result = await retriever(method, details, signal)
       throwIfAborted(signal)
       if (!Array.isArray(result?.[field])) throw new Error('推荐来源返回的数据不完整')
+      if (method === 'similar') checked.add(details.id)
       if (method === 'tracks') {
         const next = result.nextOffset ?? details.offset + result.songs.length
         const total = result.total ?? (result.songs.length === details.limit ? next + 1 : next)
@@ -76,27 +118,18 @@ export async function collectEvidence({
   function add(kind, seedId, sourceId, songs, offset = 0) {
     if (songs.length) evidence.push({ kind, seedId: Number(seedId), sourceId, songs, ...(offset ? { offset } : {}) })
   }
-  // First pass stays identical for the evaluation. Subsequent passes can
-  // look beyond the first twelve seeds, without re-reading the originals.
-  for (const seed of fresh) {
-    const id = Number(seed.id)
+  for (const id of seeds) {
     const songs = await get('similar', { id }, 'songs', '寻找相似歌曲')
     add('similar', id, id, songs)
-    for (const song of songs) {
-      for (const artist of artistIds(song)) {
-        if (known.has(artist)) continue
-        if (!artists.has(artist)) artists.set(artist, new Set())
-        artists.get(artist).add(id)
-      }
-    }
+    rememberArtists(artists, known, id, songs)
   }
-  for (const seed of search) {
-    const lists = await get('related', { id: Number(seed.id) }, 'playlists', '寻找相关公开歌单')
+  for (const seedId of search) {
+    const lists = await get('related', { id: seedId }, 'playlists', '寻找相关公开歌单')
     for (const list of lists) {
       const id = Number(list.id)
       if (id === plan.sourceId) continue
       if (!related.has(id)) related.set(id, new Set())
-      related.get(id).add(Number(seed.id))
+      related.get(id).add(seedId)
     }
   }
   // One contribution per actual source; keep links to its different seeds.
@@ -121,26 +154,65 @@ export async function collectEvidence({
     for (const seedId of ids) add('artist', seedId, id, songs)
   }
   let familiarCount = 0
-  for (const seed of continuation ? [] : seeds) {
-    const id = artistIds(seed)[0]
+  for (const seedId of seeds) {
+    const id = artistIds(byId.get(seedId))[0]
     if (!id || queried.has(id)) continue
     queried.add(id)
     const songs = await get('popular', { id }, 'songs', '寻找熟悉歌手的其他作品')
-    add('popular', seed.id, id, songs)
+    add('popular', seedId, id, songs)
     if (++familiarCount === 2) break
   }
   throwIfAborted(signal)
-  if (!evidence.length && failed) throw new Error('推荐来源暂时不可用，请稍后再试。')
-  plan.similarCount = seeds.length
+  if (!evidence.length && failed && (continuation || !checked.size)) throw new Error('推荐来源暂时不可用，请稍后再试。')
   plan.relatedCount += search.length
   if (continuation) plan.round++
   const more = plan.round < 8 && (
-    (seeds.length < originals.length && fresh.length === (continuation ? 6 : 12)) ||
-    plan.relatedCount < seeds.length ||
+    plan.relatedCount < plan.order.length ||
     [...related.keys()].some(id => pages.get(id) !== null) ||
     [...artists.keys()].some(id => !queried.has(id))
   )
-  return { evidence, seedCount: seeds.length, failed, continuation: more ? plan : null }
+  return {
+    evidence, failed, continuation: more ? plan : null,
+    ...(continuation ? {} : { checked, seedCount: checked.size }),
+  }
+}
+
+// Commit a complete sweep only after every readable original has a valid
+// response. Completed reads survive cancellation and transient failures,
+// while the displayed batch and its selections stay untouched.
+async function completeCoverage(data, pending, { api, signal, delay = 220, onProgress = () => {} }) {
+  const { originals, checked } = data
+  if (!checked) return
+  const retrieve = timed(api)
+  const total = originals.length
+  function report(label = '逐首查找相似歌曲') {
+    onProgress({ stage: 'coverage', label, done: checked.size, total })
+  }
+  let requests = 0
+  for (const song of originals) {
+    const id = Number(song.id)
+    if (checked.has(id)) continue
+    throwIfAborted(signal)
+    if (requests++) await wait(delay, signal)
+    if (delay) await pace(signal, s => report('等待查询额度，约 ' + s + ' 秒后继续'))
+    report()
+    const result = await retrieve('similar', { id }, signal)
+    throwIfAborted(signal)
+    if (!Array.isArray(result?.songs)) throw new Error('相似歌曲数据不完整')
+    const songs = result.songs.filter(s => valid(s?.id))
+    if (songs.length) pending.push({ kind: 'similar', sourceId: id, seedId: id, songs })
+    checked.add(id)
+    data.seedCount = checked.size
+    report()
+  }
+  throwIfAborted(signal)
+  if (!pending.length) return
+  const known = new Set(originals.flatMap(artistIds))
+  for (const row of pending) {
+    data.evidence.push(row)
+    if (data.continuation) rememberArtists(data.continuation.artists, known, row.seedId, row.songs)
+  }
+  pending.length = 0
 }
 
 export async function discover(options) {
@@ -163,15 +235,28 @@ export async function assessDiscovery({ data, source, ...options }) {
 
 export function createDiscovery(data) {
   const picked = new Map()
-  let seen = new Set()
-  const displayed = new Set()
+  const pending = []
+  let seen = new Map()
+  const displayed = new Map()
   const options = { exploration: 50, excludeAlbums: true, onlyNewArtists: false, limit: 30 }
   let batch = []
   let exclusions
   let allowed
   let loading = false
   let number = 1
-  const rank = seenIds => rankBatch({ ...data, ...options, exclusions, seenIds })
+  function rank(previous, mix = previous.size > 0) {
+    const seedExposure = new Map()
+    for (const seed of previous.values()) seedExposure.set(seed, (seedExposure.get(seed) || 0) + 1)
+    return rankBatch({ ...data, ...options, exclusions, seenIds: previous.keys(),
+      seedExposure: mix ? seedExposure : undefined })
+  }
+  function needsVariety(rows) {
+    if (data.originals.length < 3 || rows.length < 3) return false
+    const counts = new Map()
+    for (const row of rows) counts.set(row.seedId, (counts.get(row.seedId) || 0) + 1)
+    const target = Math.min(6, data.originals.length, rows.length)
+    return counts.size < target || Math.max(...counts.values()) > Math.ceil(rows.length / 3)
+  }
   function apply(result) {
     allowed = result.allowed
     for (const id of picked.keys()) if (!allowed.has(id)) picked.delete(id)
@@ -200,7 +285,7 @@ export function createDiscovery(data) {
   }
   function past() {
     // Include songs displayed before a size/slider change on this batch.
-    return new Set([...seen, ...displayed, ...batch.map(s => Number(s.id))])
+    return new Map([...seen, ...displayed, ...batch.map(s => [Number(s.id), s.seedId])])
   }
   refresh()
   return {
@@ -213,29 +298,35 @@ export function createDiscovery(data) {
     },
     get size() { return picked.size },
     get batch() { return batch },
+    get sourceCount() { return new Set(batch.map(s => s.seedId)).size },
+    get needsScan() { return !!data.checked && data.seedCount < data.originals.length },
+    get canExplore() { return this.needsScan || !!data.continuation },
     markDisplayed() {
       // A rank computed before the first render is not a view. Remember only
       // the variants actually shown when filters or the batch size change.
-      for (const song of batch) displayed.add(Number(song.id))
+      for (const song of batch) displayed.set(Number(song.id), song.seedId)
     },
     get number() { return number },
     get loading() { return loading },
     get hasPrevious() { return seen.size > 0 },
     refresh,
     next() {
+      if (loading || this.needsScan || this.filtering) return false
       const previous = past()
-      return advance(previous, rank(previous))
+      return advance(previous, rank(previous, true))
     },
     async nextBatch({ api, signal, delay, onProgress }) {
       if (loading || this.filtering) return { changed: false, busy: true }
       throwIfAborted(signal)
       loading = true
       try {
+        await completeCoverage(data, pending, { api, signal, delay, onProgress })
+        throwIfAborted(signal)
         const previous = past()
-        let result = rank(previous)
+        let result = rank(previous, true)
         const before = picked.size
         let extra
-        if (result.songs.length < options.limit && data.continuation) {
+        if (data.continuation && (result.songs.length < options.limit || needsVariety(result.songs))) {
           try {
             extra = await collectEvidence({
               originals: data.originals, continuation: data.continuation, api, signal, delay, onProgress,
@@ -251,8 +342,7 @@ export function createDiscovery(data) {
           throwIfAborted(signal)
           data.evidence.push(...extra.evidence)
           data.continuation = extra.continuation
-          data.seedCount = extra.seedCount
-          result = rank(previous)
+          result = rank(previous, true)
         }
         const changed = advance(previous, result)
         return { changed, removed: before - picked.size, failed: extra?.failed || 0 }
