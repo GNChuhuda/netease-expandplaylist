@@ -219,9 +219,52 @@ function reciprocalRanks(candidate) {
     .reduce((sum, rank) => sum + 1 / (60 + rank), 0)
 }
 
+const byScore = (a, b) => b.score - a.score || a.id - b.id
+const primarySeed = entry => id(entry.candidate.best.seed.id)
+
+// A track has one primary explanation, even if several seeds found it.
+// Rotate actual tracks, never reassign a shared candidate to another seed
+// just to increase the number of explanations. Each bucket is score-sorted.
+function mixSeeds(eligible, exposure, maximum, take) {
+  const buckets = new Map()
+  for (const entry of eligible) {
+    const key = primarySeed(entry)
+    if (!buckets.has(key)) buckets.set(key, { entries: [], index: 0, picked: 0, used: count(exposure, key) })
+    buckets.get(key).entries.push(entry)
+  }
+  const all = [...buckets.values()]
+  let filled = 0
+  const remaining = b => b.index < b.entries.length
+  function round(groups, until) {
+    const active = groups.filter(remaining)
+    active.sort((a, b) => a.picked - b.picked || a.used - b.used ||
+      byScore(a.entries[a.index], b.entries[b.index]))
+    for (const group of active) {
+      if (filled >= until) return
+      while (remaining(group)) {
+        // A skipped collaboration or edition doesn't consume a turn.
+        if (!take(group.entries[group.index++])) continue
+        group.picked++
+        filled++
+        break
+      }
+    }
+  }
+  // Spread short lists over several batches. Spend the first part on
+  // different seeds, then let deeper lists contribute additional tracks.
+  round(all, Math.ceil(maximum * 0.55))
+  const deep = all.filter(b => b.entries.length >= 8)
+  const cap = Math.ceil(maximum / 7)
+  for (let i = 0; i < cap && filled < maximum; i++) {
+    round(deep.filter(b => b.picked < cap), maximum)
+  }
+  // Do not waste eligible songs when only a few sources remain.
+  while (filled < maximum && all.some(remaining)) round(all, maximum)
+}
+
 function rank({
   originals = [], evidence = [], unavailableIds = [], exploration = 50,
-  onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [], exclusions,
+  onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [], exclusions, seedExposure,
 }, baseline) {
   const seeds = uniqueSongs(originals)
   const pool = collect(seeds, evidence, exclusionTest(exclusions, originals, evidence))
@@ -264,21 +307,30 @@ function rank({
     const score = baseline ? reciprocalRanks(candidate) : personalized(candidate, known, newArtist, e)
     eligible.push({ ...entry, score, newArtist, candidate })
   }
-  eligible.sort((a, b) => b.score - a.score || a.id - b.id)
+  eligible.sort(byScore)
 
   const singers = new Map()
   const albums = new Map()
   const songs = []
-  for (const entry of eligible) {
-    if (songs.length >= size(limit)) break
+  const maximum = size(limit)
+  function take(entry) {
+    if (songs.length >= maximum) return false
     const { song, artists, album, newArtist, score, candidate } = entry
-    if (artists.some(a => count(singers, a) >= 3)) continue
-    if (album && count(albums, album) >= 2) continue
-    if (entry.versions.some(k => versions.has(k))) continue
+    if (artists.some(a => count(singers, a) >= 3)) return false
+    if (album && count(albums, album) >= 2) return false
+    if (entry.versions.some(k => versions.has(k))) return false
     artists.forEach(a => increment(singers, a))
     if (album) increment(albums, album)
     entry.versions.forEach(k => versions.add(k))
-    songs.push({ ...song, score, reason: reason(candidate), newArtist })
+    songs.push({ ...song, score, reason: reason(candidate), seedId: primarySeed(entry), newArtist })
+    return true
+  }
+  if (!baseline && seedExposure) mixSeeds(eligible, seedExposure, maximum, take)
+  else {
+    for (const entry of eligible) {
+      if (songs.length >= maximum) break
+      take(entry)
+    }
   }
   return { songs, candidateIds: eligible.map(entry => entry.id), allowed }
 }

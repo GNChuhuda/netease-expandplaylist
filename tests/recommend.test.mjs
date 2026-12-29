@@ -241,3 +241,42 @@ test('相关歌单后页的第一首沿用全歌单名次', () => {
   assert.deepEqual(ids(rank([later, first])), [10, 9])
   assert.equal(baselineRecommendations({ originals, evidence: [later] }).songs[0].score, 1 / 101)
 })
+
+test('换批后给之前很少展示的原曲优先机会，不给重复来源虚增贡献', () => {
+  const originals = Array.from({ length: 18 }, (_, i) => song(i + 1))
+  const rows = originals.map(s => similar(s.id, song(500 + s.id)))
+  const seedExposure = new Map(originals.slice(0, 8).map(s => [s.id, 3]))
+  const result = rank([...rows, ...rows], { originals, limit: 10, seedExposure })
+  assert.equal(result.length, 10)
+  assert.deepEqual(result.map(s => s.seedId), originals.slice(8).map(s => s.id))
+  for (const row of result) {
+    assert.equal(row.id, row.seedId + 500)
+    assert.equal(row.reason, '《歌曲' + row.seedId + '》的相似歌曲')
+  }
+  assert.equal(seedExposure.size, 8)
+})
+
+test('单首原曲有大量候选时仍轮流取其他原曲，保留原有的过滤、歌手与专辑限制', () => {
+  const originals = Array.from({ length: 10 }, (_, i) => song(i + 1))
+  const dominant = similar(1, ...Array.from({ length: 100 }, (_, i) => song(200 + i)))
+  const evidence = [dominant, ...originals.slice(1).map(s => similar(s.id,
+    song(300 + s.id, 700), song(400 + s.id, 400 + s.id, 800), song(500 + s.id)))]
+  const result = rank(evidence, {
+    originals, limit: 10, seedExposure: new Map(), exclusions: { songIds: [202, 502] },
+  })
+  assert.equal(result.length, 10)
+  assert.ok(new Set(result.map(s => s.seedId)).size >= 8)
+  assert.ok(result.filter(s => s.seedId === 1).length <= 2)
+  assert.ok(result.filter(s => s.artists[0].id === 700).length <= 3)
+  assert.ok(result.filter(s => s.albumId === 800).length <= 2)
+  assert.ok(result.every(s => ![202, 502].includes(s.id)))
+})
+
+test('主要参考按实际最强证据确定，不因之前出现过就把同一来源改写成其他原曲', () => {
+  const shared = song(90)
+  const result = rank([similar(1, shared), { kind: 'related', seedId: 2, sourceId: 55, songs: [shared] }],
+    { limit: 10, seedExposure: new Map([[1, 30]]) })
+  assert.equal(result.length, 1)
+  assert.equal(result[0].seedId, 1)
+  assert.match(result[0].reason, /歌曲1.*2 首原曲/)
+})

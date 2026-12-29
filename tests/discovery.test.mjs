@@ -177,7 +177,7 @@ async function pagedDiscovery(first, listIds = [91]) {
   return createDiscovery(data)
 }
 
-test('本地够一批时不请求，用完后续查，跳过重复歌曲和同歌手的现场版并保留勾选', async () => {
+test('两首原曲都已查完时先用本地候选，续查跳过重复歌曲和同歌手的现场版并保留勾选', async () => {
   const state = await pagedDiscovery([song(4), song(5), song(6), song(7)])
   state.options.limit = 2
   const first = state.refresh()
@@ -204,13 +204,128 @@ test('本地够一批时不请求，用完后续查，跳过重复歌曲和同�
   assert.deepEqual(calls, [['tracks', { id: 91, offset: 40, limit: 80, publicOnly: true }]])
 })
 
-test('补充时轮换代表曲和公开歌单，限制每轮请求量和连续查询轮数', async () => {
-  const tracks = Array.from({ length: 70 }, (_, i) => song(i + 1))
+test('首次换批即使本地歌曲充足也会查完所有可读原曲，同名异 ID 都查，空结果也计入进度', async () => {
+  const tracks = Array.from({ length: 125 }, (_, i) => song(i + 1))
+  tracks[124] = { ...song(125, 1), name: tracks[0].name }
+  const requested = []
+  let libraryReads = 0
+  const api = async (method, body) => {
+    if (method === 'tracks' && !body.publicOnly) {
+      libraryReads++
+      return { songs: [...tracks, tracks[3]], unavailableIds: [126], total: 127, nextOffset: 127 }
+    }
+    if (method === 'similar') {
+      requested.push(body.id)
+      return { songs: body.id === 125 ? [] :
+        Array.from({ length: 8 }, (_, i) => song(1000 + 10 * body.id + i)) }
+    }
+    return method === 'related' ? { playlists: [] } : { songs: [] }
+  }
+  const options = { api, delay: 0 }
+  const state = createDiscovery(await discover({ ...options, source: { ...source, count: 127 } }))
+  assert.equal(state.data.seedCount, 12)
+  assert.equal(requested.length, 12)
+  assert.equal(state.batch.length, 30)
+  const displayed = new Set(ids(state.batch))
+  const picked = state.batch[0]
+  state.toggle(picked, true)
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await state.nextBatch(options)).changed, true)
+    assert.equal(state.data.seedCount, tracks.length)
+    assert.deepEqual([...requested].sort((a, b) => a - b), ids(tracks))
+    assert.equal(state.batch.length, 30)
+    for (const id of ids(state.batch)) {
+      assert.ok(!displayed.has(id))
+      displayed.add(id)
+    }
+    assert.deepEqual(ids(state.selectedResult().songs), [picked.id])
+  }
+  state.refresh(true)
+  await state.nextBatch(options)
+  assert.equal(requested.length, tracks.length)
+  assert.equal(libraryReads, 1)
+})
+
+test('首次获取相似曲连续失败后，换批会补查失败和被跳过的原曲', async () => {
+  const tracks = [1, 2, 3, 4, 5].map(id => song(id))
+  const requests = []
+  let initial = true
+  const api = async (method, body) => {
+    if (method === 'tracks') return { songs: tracks, total: tracks.length }
+    if (method === 'similar') {
+      requests.push(body.id)
+      if (initial) throw new Error('暂不可读')
+      return { songs: [song(200 + body.id)] }
+    }
+    if (method === 'related') return { playlists: [] }
+    return { songs: [song(500 + body.id)] }
+  }
+  const options = { api, delay: 0 }
+  const state = createDiscovery(await discover({ ...options, source: { ...source, count: tracks.length } }))
+  assert.equal(requests.length, 3)
+  assert.equal(state.data.seedCount, 0)
+  initial = false
+  assert.equal((await state.nextBatch(options)).changed, true)
+  assert.deepEqual(requests.slice(3).sort(), ids(tracks))
+  assert.equal(state.data.seedCount, tracks.length)
+  await state.nextBatch(options)
+  assert.equal(requests.length, 3 + tracks.length)
+})
+
+test('全量查询取消、断网、限流或响应缺失不展示半批，重试仅查询未成功的歌曲', async () => {
+  for (const reason of ['abort', 'offline', 'limited', 'invalid']) {
+    const tracks = Array.from({ length: 20 }, (_, i) => song(i + 1))
+    const controller = new AbortController()
+    const completed = new Set()
+    const requests = []
+    const api = async (method, body) => {
+      if (method === 'tracks') return { songs: tracks, total: tracks.length }
+      if (method === 'related') return { playlists: [] }
+      if (method !== 'similar') return { songs: [] }
+      requests.push(body.id)
+      if (requests.length === 15) {
+        if (reason === 'offline') throw Object.assign(new Error('断网'), { kind: 'network' })
+        if (reason === 'limited') throw Object.assign(new Error('限流'), { status: 429 })
+        if (reason === 'abort') controller.abort()
+        return reason === 'abort' ? { songs: [song(888)] } : { songs: null }
+      }
+      completed.add(body.id)
+      return { songs: Array.from({ length: 6 }, (_, i) => song(1000 + body.id * 10 + i)) }
+    }
+    const options = { api, delay: 0 }
+    const state = createDiscovery(await discover({ ...options, source: { ...source, count: tracks.length } }))
+    const first = ids(state.batch)
+    state.toggle(state.batch[0], true)
+    state.markDisplayed()
+    const pending = state.nextBatch({ ...options, signal: controller.signal })
+    assert.equal(state.loading, true)
+    assert.equal((await state.nextBatch(options)).busy, true)
+    await assert.rejects(pending, reason === 'abort' ? { name: 'AbortError' } : Error)
+    assert.equal(state.loading, false)
+    assert.equal(state.number, 1)
+    assert.equal(state.hasPrevious, false)
+    assert.deepEqual(ids(state.batch), first)
+    assert.deepEqual(ids(state.selectedResult().songs), [first[0]])
+    assert.equal(state.data.seedCount, completed.size)
+    assert.ok(completed.size >= 14 && completed.size < tracks.length)
+    const remaining = ids(tracks).filter(id => !completed.has(id))
+    const cursor = requests.length
+    assert.equal((await state.nextBatch(options)).changed, true)
+    assert.deepEqual(requests.slice(cursor).sort((a, b) => a - b), remaining)
+    assert.equal(state.data.seedCount, tracks.length)
+    assert.equal(state.number, 2)
+    assert.ok(ids(state.batch).every(id => id !== 888 && !first.includes(id)))
+    assert.deepEqual(ids(state.selectedResult().songs), [first[0]])
+  }
+})
+
+test('全量查询之后仍限制辅助来源的每轮请求量和连续补充轮数', async () => {
+  const tracks = Array.from({ length: 12 }, (_, i) => song(i + 1))
   const calls = []
   const api = async (method, body) => {
     calls.push([method, body])
     if (method === 'similar') return { songs: [song(1000 + body.id)] }
-    if (method === 'related') return { playlists: [90, 91, 92, 93, 94, 95, 96].map(id => ({ id })) }
+    if (method === 'related') return { playlists: Array.from({ length: 10 }, (_, i) => ({ id: 90 + i })) }
     if (method === 'tracks' && !body.publicOnly) return { songs: tracks, total: tracks.length }
     if (method === 'tracks') return {
       total: 500, nextOffset: body.offset + body.limit, songs: [song(body.id * 100 + body.offset)],
@@ -225,11 +340,12 @@ test('补充时轮换代表曲和公开歌单，限制每轮请求量和连续�
     const before = calls.length
     assert.equal((await state.nextBatch({ api, delay: 0 })).changed, true)
     assert.ok(calls.length - before <= 10)
-    assert.equal(state.data.seedCount, 12 + 6 * (i + 1))
+    assert.equal(state.data.seedCount, tracks.length)
   }
   const finished = calls.length
   assert.equal((await state.nextBatch({ api, delay: 0 })).changed, false)
   assert.equal(calls.length, finished)
+  assert.equal(queries('similar').length, tracks.length)
   for (const method of ['similar', 'related', 'popular']) {
     const keys = ids(queries(method))
     assert.equal(new Set(keys).size, keys.length)
