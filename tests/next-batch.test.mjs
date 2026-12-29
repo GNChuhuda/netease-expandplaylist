@@ -143,6 +143,29 @@ test('补查期间开启过滤按最新条件预生成，改回后复用同一�
   assert.deepEqual(ids(state.batch).sort(), [6, 7])
 })
 
+test('改变过滤排空已准备的一页时，只补读下一页并缓存符合新条件的结果', async () => {
+  const state = await paged()
+  const offsets = []
+  const read = {
+    delay: 0,
+    async api(method, { offset, publicOnly }) {
+      assert.equal(method, 'tracks')
+      assert.equal(publicOnly, true)
+      offsets.push(offset)
+      return { songs: [song(offset)], nextOffset: offset + 1, total: 43 }
+    },
+  }
+  await state.prefetch(read)
+  assert.equal(state.preparedCount, 1)
+  state.setExclusions({ songIds: new Set([40]) })
+  assert.equal(state.preparedCount, null)
+  await state.prefetch(read)
+  await state.prefetch(read)
+  assert.deepEqual(offsets, [40, 41])
+  await state.nextBatch(local)
+  assert.deepEqual(ids(state.batch), [41])
+})
+
 test('修改过滤后接管预查，即使补查断网也不能退回旧的本地推荐', async () => {
   const state = await paged([91], [4, 5, 7])
   state.options.limit = 2

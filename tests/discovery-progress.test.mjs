@@ -44,12 +44,12 @@ test('首批后自动预查，可暂停续查，换批接管进度，取消后�
   const titles = () => [...byId('pickList').querySelectorAll('strong')].map(el => el.textContent)
   const { openDiscovery } = await import('../web/discover-view.mjs')
   const controller = new AbortController()
-  const opened = openDiscovery({
+  await openDiscovery({
     source: { id: 500, name: '测试歌单', count: originals.length },
     cache: {}, signal: controller.signal, change() {}, changed() {}, expired: assert.fail,
   })
+  byId('startDiscovery').click()
   await advanceUntil(() => !!byId('nextBatch'))
-  await opened
   const next = byId('nextBatch')
   const stop = byId('stopBatch')
   const scan = byId('scanProgress')

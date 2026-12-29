@@ -1,0 +1,136 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { setImmediate as flush } from 'node:timers/promises'
+import { parseHTML } from 'linkedom'
+
+const song = id => ({ id, name: '歌曲' + id, albumId: id, artists: [{ id: id === 104 ? 1 : id }] })
+const catalog = {
+  listening: { songIds: [101], artistIds: [102], albumIds: [], partial: false },
+  likes: { songIds: [103], artistIds: [], albumIds: [], partial: false },
+  albums: { songIds: [], artistIds: [], albumIds: [115], partial: false },
+  tracks: { songs: [song(1)], total: 1 },
+  similar: { songs: Array.from({ length: 25 }, (_, i) => song(101 + i)) },
+  related: { playlists: [] }, popular: { songs: [] },
+}
+
+async function setup(t, intercept) {
+  const { window, document } = parseHTML(await readFile(new URL('../web/index.html', import.meta.url), 'utf8'))
+  window.HTMLElement.prototype.scrollIntoView = () => {}
+  Object.defineProperty(window.HTMLSelectElement.prototype, 'value', { writable: true })
+  const scope = { addEventListener() {} }
+  scope.self = scope.top = scope
+  Object.assign(globalThis, { window: scope, document, Event: window.Event })
+  const byId = id => document.getElementById(id)
+  const filter = key => document.querySelector('[data-exclude="' + key + '"]')
+  function check(input) {
+    input.checked = true
+    input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1700000000000 })
+  async function until(done) {
+    for (let i = 0; i < 40 && !done(); i++) {
+      t.mock.timers.tick(250)
+      await flush()
+    }
+    assert.ok(done())
+  }
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const method = new URL(url).pathname.slice(5)
+    const key = method === 'exclusions' ? JSON.parse(options.body).scope : method
+    calls.push(key)
+    return intercept?.(key, options.signal) ?? Response.json(catalog[key])
+  })
+  const { openDiscovery } = await import('../web/discover-view.mjs')
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const cache = {}
+  await openDiscovery({
+    source: { id: 301, name: '样本', count: 1 }, cache, signal: controller.signal,
+    change: assert.fail, changed() {}, expired: assert.fail,
+  })
+  return { byId, filter, check, until, calls, cache, controller }
+}
+
+test('开始前不请求，先读取已选范围再推荐，首批和预生成的下一批按过滤条件补满', async t => {
+  const { byId, filter, check, until, calls, cache } = await setup(t)
+  assert.match(byId('startDiscovery').textContent, /开始智能推荐/)
+  for (const key of ['heard', 'artists', 'likes', 'albums']) assert.ok(!filter(key).checked)
+  byId('recLimit').value = '10'
+  byId('recLimit').dispatchEvent(new Event('change', { bubbles: true }))
+  check(byId('onlyNewArtists'))
+  for (const key of ['heard', 'artists', 'likes']) check(filter(key))
+  t.mock.timers.tick(1000)
+  await flush()
+  assert.deepEqual(calls, [])
+  byId('startDiscovery').click()
+  await until(() => cache.discovery?.preparedCount === 10)
+  assert.deepEqual(calls.slice(0, 2).sort(), ['likes', 'listening'])
+  assert.equal(calls[2], 'tracks')
+  assert.equal(calls.filter(key => key === 'listening').length, 1)
+  assert.ok(!calls.includes('albums'))
+  const rows = () => [...byId('pickList').querySelectorAll('strong')].map(el => el.textContent)
+  const titles = start => Array.from({ length: 10 }, (_, i) => song(start + i).name)
+  assert.deepEqual(rows(), titles(105))
+  check(filter('albums'))
+  assert.ok(byId('nextBatch').disabled && byId('prefetchBox').hidden)
+  assert.equal(cache.discovery.number, 1)
+  await flush()
+  assert.equal(cache.discovery.preparedCount, null)
+  await until(() => cache.discovery.preparedCount === 10)
+  assert.ok(!byId('nextBatch').disabled && !byId('prefetchBox').hidden)
+  const beforeClick = calls.length
+  await byId('nextBatch').onclick()
+  assert.deepEqual(rows(), titles(116))
+  assert.equal(calls.length, beforeClick)
+  assert.deepEqual(calls.filter(key => ['listening', 'likes', 'albums'].includes(key)).sort(),
+    ['albums', 'likes', 'listening'])
+})
+
+test('账号过滤读取失败时停在设置，保留勾选，重新开始后再读歌单', async t => {
+  let fail = true
+  const { byId, filter, check, calls, cache, until } = await setup(t, key => {
+    if (key === 'likes' && fail) return Response.json({}, { status: 503 })
+  })
+  check(filter('likes'))
+  byId('startDiscovery').click()
+  await flush()
+  assert.deepEqual(calls, ['likes'])
+  assert.ok(!cache.discovery && !byId('nextBatch'))
+  assert.match(byId('recCoverage').textContent, /红心歌曲.*重试/)
+  assert.ok(!byId('startDiscovery').hidden && !byId('startDiscovery').disabled)
+  assert.ok(filter('likes').checked)
+  fail = false
+  byId('startDiscovery').click()
+  await until(() => byId('nextBatch'))
+  assert.deepEqual(calls.slice(0, 3), ['likes', 'likes', 'tracks'])
+  assert.ok(!cache.discovery.batch.some(row => row.id === 103))
+})
+
+for (const stage of ['likes', 'tracks']) {
+  const leave = stage === 'tracks'
+  test(leave ? '读取原曲时离开阻止迟到结果' : '取消账号查询后返回设置，不再读取原曲', async t => {
+    const pending = Promise.withResolvers()
+    let active
+    const { byId, filter, check, calls, cache, controller, until } = await setup(t, (key, signal) => {
+      if (key !== stage) return
+      active = signal
+      return pending.promise
+    })
+    check(filter('likes'))
+    byId('startDiscovery').click()
+    await until(() => active)
+    assert.ok(byId('startDiscovery').disabled && filter('likes').disabled)
+    if (leave) controller.abort()
+    else byId('cancelPick').click()
+    assert.ok(active.aborted)
+    pending.resolve(Response.json(catalog[stage]))
+    await flush()
+    t.mock.timers.tick(1000)
+    await flush()
+    assert.deepEqual(calls, leave ? ['likes', 'tracks'] : ['likes'])
+    assert.ok(!cache.discovery && !byId('nextBatch'))
+    if (!leave) assert.ok(!byId('startDiscovery').disabled && filter('likes').checked)
+  })
+}

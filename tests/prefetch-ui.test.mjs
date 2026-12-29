@@ -50,12 +50,12 @@ test('预查中断可续查，第二批自动备好第三批，离开时停止�
     const controller = new AbortController()
     const cache = {}
     byId('picker').replaceChildren()
-    const opening = openDiscovery({
+    await openDiscovery({
       source: { id, name: '样本', count: 24 }, cache, signal: controller.signal,
       change() {}, changed() {}, expired: assert.fail,
     })
+    byId('startDiscovery').click()
     await until(() => !!byId('nextBatch'))
-    await opening
     return { state: cache.discovery, controller }
   }
   const { state, controller } = await open(301)

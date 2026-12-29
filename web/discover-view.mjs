@@ -1,10 +1,11 @@
-import { assessDiscovery, createDiscovery, discover } from './discovery.mjs'
+import { assessDiscovery, createDiscovery, defaultPreferences, discover } from './discovery.mjs'
 import { splitAlbums } from './evaluation.mjs'
 import { createFilterState } from './filter-state.mjs'
 import { icon } from './icons.mjs'
 import { $, api, closeDialog, cover, dialog, empty, escape, prefetchCatalog, toast } from './ui.mjs'
 
 const percent = n => (n * 100).toFixed(1) + '%'
+const labels = { heard: '听过的歌', artists: '听过的歌手', likes: '红心歌曲', albums: '收藏专辑' }
 
 function progress({ stage, done, total, label }) {
   $('recProgress').value = done / Math.max(1, total)
@@ -71,7 +72,7 @@ function offerEvaluation(state, source, expired) {
 }
 
 export async function openDiscovery(options) {
-  const { source, cache, signal, expired, change, changed } = options
+  const { source, cache, signal, expired, change } = options
   const root = $('picker')
   root.innerHTML = `
     <div class="pick-heading">
@@ -80,39 +81,16 @@ export async function openDiscovery(options) {
     </div>
     <p class="pick-info" id="pickInfo"></p>
     <div id="pickBody"></div>`
-  $('pickInfo').textContent = source.name
+  $('pickInfo').textContent = source.name + ' · ' + source.count + ' 首'
   $('switchPlaylist').onclick = change
   const body = $('pickBody')
   if (!source.count) {
     body.append(empty('这个歌单没有歌曲', 'disc', '换个歌单', change))
     return
   }
-  if (!cache.discovery) {
-    body.innerHTML = `<div class="pick-progress">
-      <strong id="recStage" role="status">正在读取原歌单</strong>
-      <progress id="recProgress" max="1" value="0" aria-label="推荐进度"></progress>
-      <p>只查询曲目信息，推荐在当前浏览器生成。</p>
-      <button class="subtle" id="cancelPick">取消推荐</button>
-    </div>`
-    $('cancelPick').onclick = change
-    try {
-      const data = await discover({ api, source, signal, onProgress: progress })
-      if (signal.aborted) return
-      cache.discovery = createDiscovery(data)
-    } catch (error) {
-      if (signal.aborted) return
-      if (error.status === 401 || error.status === 409) return expired(error)
-      body.replaceChildren(empty(error.message, 'alert', '重新推荐', () => openDiscovery(options)))
-      return
-    }
-  }
-  const state = cache.discovery
-  const { data, options: prefs, picked } = state
-  const warnings = []
-  if (data.unavailableCount) warnings.push(data.unavailableCount + ' 首原曲详情缺失，已跳过。')
-  if (data.failed) warnings.push('部分来源暂不可用，已用其余来源推荐。')
+  const saved = cache.savedDiscovery
+  const defaults = saved?.options || defaultPreferences
   body.innerHTML = `
-    ${warnings.length ? '<p class="pick-warning">' + escape(warnings.join(' ')) + '</p>' : ''}
     <div class="rec-controls">
       <div class="rec-line">
         <label for="exploration">探索程度 <output id="recMood" for="exploration"></output></label>
@@ -127,7 +105,7 @@ export async function openDiscovery(options) {
         <label><input type="checkbox" id="excludeAlbums" />跳过原专辑</label>
         <label><input type="checkbox" id="onlyNewArtists" />只看原歌单外的歌手</label>
       </div>
-      <p class="rec-note">挑歌时会自动准备下一批。首次换批会等所有原曲查完，换批时保留勾选。</p>
+      <p class="rec-note" id="recPolicy">${saved ? '将接着上次的进度推荐，请重新选择账号过滤条件。' : '先筛选候选歌曲，再按你的偏好排序。开始后也可以调整条件。'}</p>
       <div id="prefetchBox" hidden>
         <div class="rec-line">
           <span id="prefetchStatus"></span>
@@ -137,21 +115,128 @@ export async function openDiscovery(options) {
       </div>
       <fieldset class="rec-filters" id="recFilters">
         <legend>${icon('shield')}按我的账号排除</legend>
-        <p class="rec-note" id="recScope">勾选才通过拾音云端查询对应记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。</p>
+        <p class="rec-note" id="recScope">可选。点「开始智能推荐」后，才通过拾音云端查询你勾选的记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。</p>
         <div class="rec-options" aria-describedby="recScope">
           <label><input type="checkbox" autocomplete="off" data-exclude="heard">听过的歌</label>
           <label><input type="checkbox" autocomplete="off" data-exclude="artists">听过的歌手</label>
           <label><input type="checkbox" autocomplete="off" data-exclude="likes">已红心的歌</label>
           <label><input type="checkbox" autocomplete="off" data-exclude="albums">已收藏的专辑</label>
         </div>
-        <p class="rec-note">漏掉的歌或歌手可点「听过了」手动排除。命中的已选推荐会取消勾选，离开推荐页会清空排除记录。</p>
+        <p class="rec-note" id="recManualHint" hidden>漏掉的歌或歌手可点「听过了」手动排除。命中的已选推荐会取消勾选，离开推荐页会清空排除记录。</p>
         <div id="recCoverage" role="status"></div>
       </fieldset>
       <div class="rec-line" id="recManual" hidden>
         <span id="manualCount"></span>
         <button class="subtle" id="clearManual">清除手动排除</button>
       </div>
-    </div>
+      <div id="discoverySetup">
+        <button type="button" class="primary big" id="startDiscovery">${icon('sparkles')}开始智能推荐</button>
+        <div class="pick-progress" id="discoveryLoading" hidden>
+          <strong id="recStage" role="status"></strong>
+          <progress id="recProgress" max="1" aria-label="推荐进度"></progress>
+          <button type="button" class="subtle" id="cancelPick">取消推荐</button>
+        </div>
+      </div>
+    </div>`
+  const range = $('exploration')
+  const limit = $('recLimit')
+  const controls = [...$('recFilters').querySelectorAll('[data-exclude]')]
+  const start = $('startDiscovery')
+  const loading = $('discoveryLoading')
+  const status = $('recCoverage')
+  range.value = defaults.exploration
+  limit.value = String(defaults.limit)
+  for (const key of ['onlyNewArtists', 'excludeAlbums']) $(key).checked = defaults[key]
+  for (const control of controls) control.checked = false
+  function mood() {
+    const label = range.value < 35 ? '熟悉' : range.value > 65 ? '探索' : '均衡'
+    $('recMood').textContent = label + ' · ' + range.value
+    range.setAttribute('aria-valuetext', $('recMood').textContent)
+  }
+  mood()
+  range.oninput = mood
+
+  let attempt
+  const cancel = () => attempt?.abort()
+  $('cancelPick').onclick = cancel
+  signal.addEventListener('abort', cancel, { once: true })
+  function busy(value) {
+    start.hidden = start.disabled = value
+    loading.hidden = !value
+    for (const control of [...controls, range, limit, $('excludeAlbums'), $('onlyNewArtists')])
+      control.disabled = value
+  }
+  start.onclick = async () => {
+    if (attempt || signal.aborted) return
+    const preferences = {
+      exploration: Number(range.value), limit: Number(limit.value),
+      excludeAlbums: $('excludeAlbums').checked, onlyNewArtists: $('onlyNewArtists').checked,
+    }
+    const requested = controls.filter(el => el.checked).map(el => el.dataset.exclude)
+    const filters = createFilterState()
+    attempt = new AbortController()
+    const run = attempt.signal
+    status.textContent = ''
+    $('recProgress').removeAttribute('value')
+    busy(true)
+    run.addEventListener('abort', filters.clear, { once: true })
+    let readingKey
+    let removed = 0
+    try {
+      // Resolve the requested account scopes before reading the playlist.
+      // Both listening controls share one request, never a permissive fallback.
+      for (const key of requested) {
+        readingKey = key
+        $('recStage').textContent = '正在读取' + labels[key] + '…'
+        await filters.change(key, true, { api, signal: run })
+      }
+      readingKey = undefined
+      $('recStage').textContent = '正在读取原歌单'
+      const data = saved?.data || await discover({
+        api, source, signal: run, onProgress: step => { if (!run.aborted) progress(step) },
+      })
+      if (run.aborted) return
+      const exclusions = filters.exclusions()
+      if (saved) {
+        Object.assign(saved.options, preferences)
+        removed = saved.setExclusions(exclusions)
+        cache.discovery = saved
+        delete cache.savedDiscovery
+      } else cache.discovery = createDiscovery(data, { preferences, exclusions })
+    } catch (error) {
+      if (run.aborted) return
+      if (error.status === 401 || error.status === 409) return expired(error)
+      status.textContent = readingKey
+        ? '未能读取「' + labels[readingKey] + '」。请稍后重试，或取消勾选这项再开始。'
+        : error.message || '推荐未完成，请稍后重试。'
+      return
+    } finally {
+      run.removeEventListener('abort', filters.clear)
+      if (!cache.discovery) filters.clear()
+      if (!signal.aborted) {
+        busy(false)
+        if (run.aborted) status.textContent = '已取消推荐，筛选设置已保留。'
+      }
+      attempt = null
+    }
+    signal.removeEventListener('abort', cancel)
+    $('discoverySetup').remove()
+    showRecommendations(options, filters, removed)
+    $('recBulk').scrollIntoView({ block: 'nearest' })
+  }
+}
+
+function showRecommendations({ cache, signal, expired, source, changed }, filters, removedOnStart) {
+  const state = cache.discovery
+  const { data, options: prefs, picked } = state
+  const warnings = []
+  if (data.unavailableCount) warnings.push(data.unavailableCount + ' 首原曲详情缺失，已跳过。')
+  if (data.failed) warnings.push('部分来源暂不可用，已用其余来源推荐。')
+  $('recPolicy').textContent = '挑歌时自动准备下一批。更改条件后，本批和下一批都会重新筛选。首次换批会等所有原曲查完。'
+  $('recScope').textContent = '勾选才通过拾音云端查询对应记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。'
+  $('recManualHint').hidden = false
+  $('pickBody').insertAdjacentHTML('beforeend', `
+    ${warnings.length ? '<p class="pick-warning">' + escape(warnings.join(' ')) + '</p>' : ''}
     <div class="rec-line rec-tools">
       <div class="tabs" id="recTabs" role="group" aria-label="推荐列表">
         <button id="showBatch">本批推荐</button>
@@ -169,7 +254,7 @@ export async function openDiscovery(options) {
       <span id="recNotice" role="status"></span>
     </div>
     <ul id="pickList" class="rec-list"></ul>
-    <p class="rec-foot" id="recFoot"></p>`
+    <p class="rec-foot" id="recFoot"></p>`)
   const summary = $('pickSummary')
   // The creation option belongs with the name and visibility settings.
   const include = document.createElement('label')
@@ -197,11 +282,15 @@ export async function openDiscovery(options) {
   const prefetchProgress = $('prefetchProgress')
   const prefetchToggle = $('prefetchToggle')
   let paused = false
+  function syncPreparation() {
+    // Hide old results until a requested account filter has been resolved.
+    prefetchBox.hidden = state.filtering || !!refill || !prefetchStatus.textContent
+    $('nextBatch').title = prefetchBox.hidden ? '' : prefetchStatus.textContent
+  }
   function showPreparation(message) {
     if (signal.aborted || refill) return
     updateCoverage()
     const count = state.preparedCount
-    prefetchBox.hidden = false
     prefetchToggle.hidden = count !== null || (!background && !paused)
     prefetchToggle.textContent = background ? '暂停预查' : '继续预查'
     if (count !== null) {
@@ -218,7 +307,7 @@ export async function openDiscovery(options) {
       prefetchProgress.removeAttribute('value')
     }
     prefetchStatus.textContent = message
-    $('nextBatch').title = message
+    syncPreparation()
   }
   function schedulePreparation() {
     clearTimeout(startTimer)
@@ -321,9 +410,6 @@ export async function openDiscovery(options) {
   function removedNote(count) {
     return count ? '已取消勾选 ' + count + ' 首不符合条件的推荐。' : ''
   }
-  // Account data lives only for the current view. The regular recommendation
-  // path and evaluation never request it, even after a previous opt-in.
-  const filters = createFilterState()
   const hiddenSongs = new Set()
   const hiddenArtists = new Set()
   function applyFilters() {
@@ -335,10 +421,10 @@ export async function openDiscovery(options) {
     return removedNote(state.setExclusions(rules))
   }
   const controls = [...$('recFilters').querySelectorAll('[data-exclude]')]
-  const labels = { heard: '听过的歌', artists: '听过的歌手', likes: '红心歌曲', albums: '收藏专辑' }
   const status = $('recCoverage')
   function lockControls() {
     const busy = state.filtering || !!refill
+    syncPreparation()
     for (const control of [...controls, range, limit, $('excludeAlbums'), $('onlyNewArtists'),
       $('firstBatch'), $('clearManual'), $('evaluate'), $('showPicked'), $('showBatch')]) control.disabled = busy
     $('nextBatch').disabled = busy || (!state.batch.length && !state.canExplore)
@@ -353,7 +439,7 @@ export async function openDiscovery(options) {
     let partial = false
     for (const control of controls) {
       const key = control.dataset.exclude
-      control.checked = filters.active(key)
+      if (!state.filtering) control.checked = filters.active(key)
       const coverage = filters.coverage(key)
       if (coverage) {
         counts.push(labels[key] + ' ' + coverage.count)
@@ -368,7 +454,6 @@ export async function openDiscovery(options) {
     lockControls()
   }
   signal.addEventListener('abort', () => {
-    const applied = hiddenSongs.size || hiddenArtists.size || controls.some(el => filters.active(el.dataset.exclude))
     clearTimeout(startTimer)
     background?.abort()
     refill?.abort()
@@ -378,7 +463,11 @@ export async function openDiscovery(options) {
     hiddenArtists.clear()
     filters.clear()
     state.filtering = false
-    if (applied) state.setExclusions(undefined)
+    state.setExclusions(undefined)
+    // Keep the same playlist's progress, but require an explicit new start
+    // before prefetching or enabling the preview on a return visit.
+    cache.savedDiscovery = state
+    delete cache.discovery
   }, { once: true })
   for (const control of controls) {
     control.onchange = async () => {
@@ -386,6 +475,7 @@ export async function openDiscovery(options) {
       notice.textContent = ''
       const key = control.dataset.exclude
       const requested = control.checked
+      if (requested === filters.active(key)) return
       state.filtering = true
       updateControls('正在更新' + labels[key] + '…')
       let note = ''
@@ -409,7 +499,7 @@ export async function openDiscovery(options) {
       }
     }
   }
-  updateControls()
+  updateControls(removedNote(removedOnStart))
   function applyManual(message) {
     const removed = applyFilters()
     updateControls()
@@ -511,19 +601,9 @@ export async function openDiscovery(options) {
     }
   }
   $('firstBatch').onclick = () => changeBatch(true)
-  range.value = prefs.exploration
-  function mood() {
-    const label = range.value < 35 ? '熟悉' : range.value > 65 ? '探索' : '均衡'
-    $('recMood').textContent = label + ' · ' + range.value
-    range.setAttribute('aria-valuetext', $('recMood').textContent)
-  }
-  mood()
-  range.oninput = mood
   range.onchange = () => { prefs.exploration = Number(range.value); changeBatch() }
-  limit.value = String(prefs.limit)
   limit.onchange = () => { prefs.limit = Number(limit.value); changeBatch() }
   for (const key of ['onlyNewArtists', 'excludeAlbums']) {
-    $(key).checked = prefs[key]
     $(key).onchange = () => { prefs[key] = $(key).checked; changeBatch() }
   }
   render()

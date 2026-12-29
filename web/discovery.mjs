@@ -235,14 +235,17 @@ export async function assessDiscovery({ data, source, ...options }) {
   return { ...summary, failed }
 }
 
-export function createDiscovery(data) {
+export const defaultPreferences = Object.freeze({
+  exploration: 50, excludeAlbums: true, onlyNewArtists: false, limit: 30,
+})
+
+export function createDiscovery(data, { preferences, exclusions } = {}) {
   const picked = new Map()
   const pending = []
   let seen = new Map()
   const displayed = new Map()
-  const options = { exploration: 50, excludeAlbums: true, onlyNewArtists: false, limit: 30 }
+  const options = { ...defaultPreferences, ...preferences }
   let batch = []
-  let exclusions
   let allowed
   let loading = false
   let number = 1
@@ -263,7 +266,7 @@ export function createDiscovery(data) {
   function planBatch() {
     const previous = past()
     const result = rank(previous, true, staged.evidence)
-    return { previous, result, failed: staged.extra?.failed || 0 }
+    return { previous, result, failed: staged.failed || 0 }
   }
   async function build(job, delay) {
     const signal = job.controller.signal
@@ -282,7 +285,10 @@ export function createDiscovery(data) {
     }
     let plan = planBatch()
     const rows = plan.result.songs
-    if (!staged.extra && staged.continuation && (rows.length < options.limit || needsVariety(rows))) {
+    // A tighter filter can invalidate every song from a previously staged
+    // page. Keep that metadata, but allow one more lookup under the new rules.
+    const needsMore = rows.length < options.limit || needsVariety(rows)
+    if (staged.continuation && (!rows.length || (!staged.supplemented && needsMore))) {
       let extra
       try {
         extra = await collectEvidence({
@@ -302,7 +308,8 @@ export function createDiscovery(data) {
         throwIfAborted(signal)
         staged.evidence = staged.evidence.concat(extra.evidence)
         staged.continuation = extra.continuation
-        staged.extra = extra
+        staged.supplemented = true
+        staged.failed = (staged.failed || 0) + extra.failed
         // Settings and manual exclusions may have changed during a lookup.
         plan = planBatch()
       }

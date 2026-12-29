@@ -5,6 +5,17 @@
   border-radius: 16px;
   margin-top: 18px;
 }
+#startDiscovery {
+  margin-top: 18px;
+}
+#discoveryLoading {
+  padding: 16px 0 0;
+  margin: 0;
+}
+#recPolicy {
+  margin-top: 8px;
+  line-height: 1.6;
+}
 .rec-line,
 .rec-checks,
 .rec-controls label,
