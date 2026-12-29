@@ -18,6 +18,7 @@ import {
 import { preview } from './preview.mjs'
 import { openPicker } from './picker.mjs'
 import { ALBUM_TYPES } from './expand.mjs'
+import { createFusionView } from './fusion-view.mjs'
 
 document
   .querySelectorAll('[data-icon]')
@@ -39,6 +40,20 @@ let sessionEnd = 0
 let mode = 'full'
 let pickerRequest
 let chosen = false
+const fusion = createFusionView(item => {
+  const oldName = $('name').value
+  const keep = oldName && oldName !== suggestedName(selected)
+  select(item)
+  if (item && keep) {
+    $('name').value = oldName
+    countName()
+  }
+  for (const button of $('playlists').querySelectorAll('[data-index]'))
+    button.setAttribute('aria-pressed', fusion.has({ id: Number(button.dataset.id) }))
+})
+function recommending() {
+  return mode === 'discover' || (mode === 'fusion' && fusion.recommends)
+}
 
 const albumTypes = $('albumTypes')
 $('albumChoices').innerHTML = Object.entries(ALBUM_TYPES).map(([key, name]) =>
@@ -72,7 +87,7 @@ function page() {
     else link.removeAttribute('aria-current')
   }
   if (history) {
-    if (mode === 'discover' && !$('picker').hidden) showLibrary()
+    if (recommending() && !$('picker').hidden) showLibrary()
     showHistory()
   }
   window.scrollTo(0, 0)
@@ -114,8 +129,8 @@ function renderPlaylists() {
   list.innerHTML = matches
     .map(
       (p, index) => `
-    <button class="playlist" data-index="${index}" aria-pressed="${
-        selected?.id === p.id
+    <button class="playlist" data-index="${index}" data-id="${Number(p.id)}" aria-pressed="${
+        mode === 'fusion' ? fusion.has(p) : selected?.id === p.id
       }">
       <span class="cover">${cover(p.cover)}<span class="tick">${icon(
         'check',
@@ -134,6 +149,7 @@ function renderPlaylists() {
     const button = e.target.closest('[data-index]')
     if (!button) return
     const item = matches[button.dataset.index]
+    if (mode === 'fusion') return fusion.toggle(item)
     chosen = true
     if (selected?.id !== item.id) select(item)
     list
@@ -150,6 +166,7 @@ function countName() {
 }
 function suggestedName(item) {
   if (!item) return ''
+  if (item.fusion) return item.name
   const suffix = mode === 'discover' ? ' · 新发现' : mode === 'custom' ? ' · 自选版' : ' · 扩展版'
   return item.name.slice(0, 40 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
 }
@@ -163,8 +180,8 @@ function select(item) {
     <div class="caption"><strong title="${escape(item.name)}">${escape(
         item.name,
       )}</strong>
-    <span class="muted">${escape(item.count)} 首歌曲</span></div>`
-    : '<span class="muted">请选择一个歌单</span>'
+    <span class="muted">${escape(item.count)} 首歌曲${item.fusion ? '（去重前）' : ''}</span></div>`
+    : mode === 'fusion' ? '<span class="muted">请选择至少两张歌单</span>' : '<span class="muted">请选择一个歌单</span>'
   $('name').disabled = !item
   $('name').value = suggestedName(item)
   countName()
@@ -172,24 +189,33 @@ function select(item) {
 }
 
 function activeSelection() {
-  return mode === 'discover' ? previewCache?.discovery : previewCache?.selection
+  return recommending() ? previewCache?.discovery : previewCache?.selection
 }
 function updatePreview() {
+  if (mode === 'fusion' && $('picker').hidden) {
+    $('preview').disabled = loading || !selected?.fusion
+    $('previewLabel').textContent = fusion.recommends ? '设置推荐偏好' : '预览融合结果'
+    $('toSettings').hidden = !selected
+    $('mobileLabel').textContent = '已选 ' + fusion.size + ' 张 · ' + $('previewLabel').textContent
+    $('pickSummary').hidden = true
+    $('pickSummary').textContent = ''
+    return
+  }
   const custom = mode !== 'full'
   const selection = activeSelection()
   const count = selection?.size || 0
   const picking = custom && !$('picker').hidden
   $('preview').disabled = loading || !selected?.count ||
     (custom && (!picking || !count || !!selection?.filtering || !!selection?.loading))
-  $('previewLabel').textContent = mode === 'discover' ? '预览推荐歌单' : custom ? '预览已选歌曲' : '预览扩展结果'
+  $('previewLabel').textContent = recommending() ? '预览推荐歌单' : custom ? '预览已选歌曲' : '预览扩展结果'
   $('toSettings').hidden = !selected || (custom && (!picking || !count))
   $('mobileLabel').textContent = custom ? '已选 ' + count + ' 首 · 扩展设置' : '扩展设置'
   $('pickSummary').hidden = !custom
   $('pickSummary').textContent = !custom ? '' : !picking
     ? mode === 'discover' ? '请选择一张歌单作为推荐依据。' : '请选择要扩展的歌单。'
-    : mode === 'discover' && !selection ? '先设置筛选条件，开始推荐后再挑选歌曲。'
+    : recommending() && !selection ? '先设置筛选条件，开始推荐后再挑选歌曲。'
     : !count ? '请勾选想加入新歌单的歌曲。'
-    : mode === 'discover' ? '已选 ' + count + ' 首推荐' +
+    : recommending() ? '已选 ' + count + ' 首推荐' +
       (selection.includeOriginals ? '，另保留 ' + selection.data.originals.length + ' 首原曲' : '，不含原曲')
     : '将加入新歌单 · ' + count + ' 首'
 }
@@ -200,6 +226,7 @@ function showLibrary(scroll = false) {
   $('picker').replaceChildren()
   $('picker').hidden = true
   $('library').hidden = false
+  $('fusionControls').hidden = mode !== 'fusion'
   updatePreview()
   if (scroll) $('modeBar').scrollIntoView({ block: 'start' })
 }
@@ -208,9 +235,10 @@ function showPicker(scroll = true) {
   pickerRequest?.abort()
   pickerRequest = new AbortController()
   $('library').hidden = true
+  $('fusionControls').hidden = true
   $('picker').hidden = false
   updatePreview()
-  $('picker').setAttribute('aria-label', mode === 'discover' ? '智能推荐' : '自选歌曲')
+  $('picker').setAttribute('aria-label', recommending() ? '智能推荐' : '自选歌曲')
   const options = {
     source: selected,
     cache: previewCache,
@@ -219,7 +247,7 @@ function showPicker(scroll = true) {
     change: () => showLibrary(true),
     changed: updatePreview,
   }
-  if (mode === 'discover') {
+  if (recommending()) {
     // Don't make QR sign-in wait for the recommendation and evaluation code.
     $('picker').textContent = '正在打开智能推荐…'
     import('./discover-view.mjs')
@@ -242,12 +270,19 @@ function showPicker(scroll = true) {
   if (scroll) $('modeBar').scrollIntoView({ block: 'start' })
 }
 function switchMode(next) {
+  if (mode === 'fusion' || next === 'fusion') {
+    fusion.reset()
+    chosen = false
+    select(null)
+  }
   const rename = $('name').value === suggestedName(selected)
   mode = next
-  albumTypes.hidden = mode === 'discover'
+  albumTypes.hidden = mode === 'discover' || mode === 'fusion'
   for (const button of $('modes').children)
     button.setAttribute('aria-pressed', button.dataset.mode === mode)
-  $('modeHint').textContent = mode === 'discover'
+  $('modeHint').textContent = mode === 'fusion'
+    ? '选两张或更多歌单。确认后只建新歌单，原歌单保持不变。'
+    : mode === 'discover'
     ? '选好歌单和筛选条件，再点「开始智能推荐」。默认跳过原专辑。'
     : mode === 'custom'
     ? '选歌单后自动展开。调整扩展类型时，仍在列表中的歌会保留勾选。'
@@ -257,6 +292,11 @@ function switchMode(next) {
     countName()
   }
   showLibrary()
+  if (mode === 'fusion') {
+    fusion.render()
+    renderPlaylists()
+    return
+  }
   if (mode !== 'full' && chosen && selected) showPicker()
   else if (mode !== 'full' && !chosen) {
     select(null)
@@ -301,6 +341,7 @@ async function loadLibrary() {
   loadError = ''
   loading = true
   chosen = false
+  if (mode === 'fusion') fusion.reset()
   showLibrary()
   $('refresh').disabled = true
   renderPlaylists()
@@ -316,6 +357,7 @@ async function loadLibrary() {
   }
   loading = false
   $('refresh').disabled = false
+  if (mode === 'fusion') fusion.render()
   select(mode !== 'full' ? null :
     playlists.find((p) => p.id === selected?.id) ||
       playlists.find((p) => p.count) ||
@@ -548,7 +590,8 @@ $('profile').onclick = () =>
 $('settingsForm').onsubmit = (event) => {
   event.preventDefault()
   if (!user || !selected?.count || loading || $('preview').disabled) return
-  const custom = mode !== 'full'
+  if (mode === 'fusion' && fusion.recommends && $('picker').hidden) return showPicker()
+  const custom = mode === 'custom' || recommending()
   const selection = activeSelection()
   if (custom && (!selection?.size || $('picker').hidden)) return
   preview({
@@ -558,7 +601,7 @@ $('settingsForm').onsubmit = (event) => {
     expired,
     save: saveRecord,
     custom,
-    recommended: mode === 'discover',
+    recommended: recommending(),
     cache: custom ? { result: selection.selectedResult() } : previewCache,
   })
 }

@@ -337,6 +337,7 @@ export function bindBackup(element, record) {
   const { sourcePlaylistId, totalSongs, newPlaylistId, songIds, written } =
     record
   const result = { sourcePlaylistId, totalSongs, newPlaylistId, songIds }
+  if (record.sourcePlaylistIds) result.sourcePlaylistIds = record.sourcePlaylistIds
   // A partial result contains every planned ID, plus the confirmed write count.
   if (written != null && written !== totalSongs) result.written = written
   element.querySelectorAll('[data-format]').forEach((button) => {

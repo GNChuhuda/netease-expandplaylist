@@ -4,6 +4,21 @@ export { ALBUM_TYPES, classifyAlbum } from './album-types.mjs'
 const PAGE_SIZE = 500
 const BATCH_SIZE = 100
 
+// Require a version marker on the track itself. A piano piece, an OST or an
+// artist/album containing the word "伴奏" isn't evidence of a backing track.
+const backingVersion = /(?:^|[\s([【「《·:~/_–—-])(?:original\s+)?(?:instrumental|inst\.?|karaoke|off[\s-]*vocals?|without\s+vocals?|backing\s+track|minus[\s-]*one|カラオケ|卡拉OK)(?:\s*(?:ver\.?|version|mix|track|版))?(?=\s*(?:$|[)\]】」》·:~/_–—(-]))/iu
+const backingTag = /[(【\[][^()【】\[\]]{0,18}伴奏[^()【】\[\]]{0,15}[)】\]]/
+const backingSuffix = /(?:伴奏(?:版|曲|带|帶|音乐|音樂|音源)?|伴唱版|卡拉OK版|カラオケ版)$/i
+export function isBackingTrack(song) {
+  if (typeof song?.name !== 'string') return false
+  const name = song.name.normalize('NFKC').trim()
+  if (backingVersion.test(name)) return true
+  // “无伴奏” means a cappella or unaccompanied, the opposite of a backing track.
+  const version = name.replace(/[无無]伴奏/g, '')
+  return backingTag.test(version) ||
+    (backingSuffix.test(version) && !/[为為给給][你我他她]伴奏$/.test(version))
+}
+
 function abortReason(signal) {
   return signal.reason ?? new DOMException('操作已取消', 'AbortError')
 }
@@ -135,6 +150,7 @@ export async function analyze({
 
   const albums = [...albumMap.values()]
   const skippedAlbums = []
+  const backingIds = new Set()
   let requested = false
   let unavailableAlbums = 0
   for (const [i, album] of albums.entries()) {
@@ -177,7 +193,9 @@ export async function analyze({
       } else {
         for (const song of songs) {
           const id = Number(song.id)
-          if (!tracks.has(id)) tracks.set(id, song)
+          if (tracks.has(id) || backingIds.has(id)) continue
+          if (isBackingTrack(song)) backingIds.add(id)
+          else tracks.set(id, song)
         }
       }
     }
@@ -193,6 +211,7 @@ export async function analyze({
     unavailableCount,
     unavailableAlbums,
     skippedAlbums,
+    skippedBackingCount: backingIds.size,
   }
 }
 

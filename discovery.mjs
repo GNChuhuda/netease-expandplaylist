@@ -2,6 +2,7 @@ import { readOriginals, throwIfAborted, wait } from './expand.mjs'
 import { chooseSeeds, isExcluded, rankBatch } from './recommend.mjs'
 import { evaluateCase, splitAlbums } from './evaluation.mjs'
 import { balancePreferences, needsBalance, summarizeBalance } from './balance.mjs'
+import { profileKey, searchPlan, needsProfileSearch } from './profiles.mjs'
 
 const valid = id => Number.isSafeInteger(Number(id)) && Number(id) > 0
 const artistIds = song => (song.artists || []).map(a => Number(a.id)).filter(valid)
@@ -24,14 +25,15 @@ async function pace(signal, onPause) {
   }
 }
 
-// Start with the same representative tracks as the evaluation. Every other
-// readable ID, including another edition of a track, stays in the queue.
-function planSources(originals, sourceId) {
-  const representatives = chooseSeeds(originals, 12).map(s => Number(s.id))
+// Keep every readable ID, including other editions, in the coverage queue.
+function planSources(originals, sourceId, sourceIds, preferences) {
+  const representatives = chooseSeeds(originals, searchPlan(preferences.profile).seeds, preferences)
+    .map(s => Number(s.id))
   const order = new Set(representatives)
   for (const song of originals) if (valid(song?.id)) order.add(Number(song.id))
   return {
-    sourceId: Number(sourceId), round: 0, representatives, order: [...order], relatedCount: 0,
+    sourceIds: new Set([sourceId, ...(sourceIds || [])].filter(valid).map(Number)),
+    round: 0, representatives, order: [...order], relatedCount: 0,
     artists: new Map(), related: new Map(), pages: new Map(), queried: new Set(),
   }
 }
@@ -70,14 +72,18 @@ function timed(api) {
 
 export async function collectEvidence({
   originals, sourceId, api, signal, onProgress = () => {}, delay = 220, continuation,
+  profile = 'default', sourceIds, sourceWeights, seedWeights,
 }) {
   // Work on a copy so a cancelled or rate-limited refill can be retried.
-  const plan = continuation ? structuredClone(continuation) : planSources(originals, sourceId)
+  profile = profileKey(profile)
+  const budget = searchPlan(profile)
+  const plan = continuation ? structuredClone(continuation)
+    : planSources(originals, sourceId, sourceIds, { profile, sourceWeights, seedWeights })
   const { artists, related, pages, queried } = plan
-  const maximum = continuation ? 10 : 23
   const seeds = continuation ? [] : plan.representatives
   const checked = new Set()
-  const search = plan.order.slice(plan.relatedCount, plan.relatedCount + (continuation ? 1 : Math.min(seeds.length, 3)))
+  const lookups = continuation ? (profile === 'default' ? 1 : 2) : Math.min(seeds.length, budget.related)
+  const search = plan.order.slice(plan.relatedCount, plan.relatedCount + lookups)
   const evidence = []
   const styles = new Map()
   const known = new Set(originals.flatMap(artistIds))
@@ -86,7 +92,7 @@ export async function collectEvidence({
   let failed = 0
   const errorsByMethod = new Map()
   const retriever = timed(api)
-  const total = continuation ? maximum : seeds.length + 11
+  const total = continuation ? 10 : seeds.length + budget.related + budget.lists + budget.artists + budget.familiar
   async function get(method, details, field, label) {
     throwIfAborted(signal)
     if (errorsByMethod.get(method) >= 3) return []
@@ -133,40 +139,42 @@ export async function collectEvidence({
     const lists = await get('related', { id: seedId }, 'playlists', '寻找相关公开歌单')
     for (const list of lists) {
       const id = Number(list.id)
-      if (id === plan.sourceId) continue
+      if (plan.sourceIds.has(id)) continue
       if (!related.has(id)) related.set(id, new Set())
       related.get(id).add(seedId)
     }
   }
   // One contribution per actual source; keep links to its different seeds.
   const strongest = map => [...map].sort((a, b) => b[1].size - a[1].size)
-  // Read the next page of the first three lists before rotating through
-  // other related playlists. A null offset marks an exhausted source.
+  // A null offset marks an exhausted source. Surprise prioritizes fresh
+  // public playlists over further pages of a source we have already seen.
   const pending = strongest(related).filter(([id]) => pages.get(id) !== null)
-  const priority = id => pages.get(id) === 40 ? 0 : pages.has(id) ? 2 : 1
+  const priority = id => profile !== 'surprise' && pages.get(id) === budget.page ? 0 : pages.has(id) ? 2 : 1
   pending.sort(([a], [b]) => priority(a) - priority(b))
-  for (const [id, ids] of pending.slice(0, 3)) {
+  for (const [id, ids] of pending.slice(0, budget.lists)) {
     const offset = pages.get(id) ?? 0
     pages.set(id, null)
-    const limit = continuation ? Math.min(80, 200 - offset) : 40
+    const limit = continuation ? Math.min(80, 200 - offset) : budget.page
     const songs = await get('tracks', { id, limit, offset, publicOnly: true },
       'songs', '从公开歌单中寻找交集')
     for (const seedId of ids) add('related', seedId, id, songs, offset)
   }
   const nextArtists = strongest(artists).filter(([id]) => !queried.has(id))
-  for (const [id, ids] of nextArtists.slice(0, Math.min(3, maximum - attempts))) {
+  for (const [id, ids] of nextArtists.slice(0, Math.min(budget.artists, total - attempts))) {
     queried.add(id)
     const songs = await get('popular', { id }, 'songs', '探索相似歌曲的歌手')
     for (const seedId of ids) add('artist', seedId, id, songs)
   }
   let familiarCount = 0
-  for (const seedId of seeds) {
+  const familiar = continuation && profile === 'gems' ? plan.order : seeds
+  for (const seedId of familiar) {
+    if (familiarCount >= budget.familiar || attempts >= total) break
     const id = artistIds(byId.get(seedId))[0]
     if (!id || queried.has(id)) continue
     queried.add(id)
     const songs = await get('popular', { id }, 'songs', '寻找熟悉歌手的其他作品')
     add('popular', seedId, id, songs)
-    if (++familiarCount === 2) break
+    familiarCount++
   }
   throwIfAborted(signal)
   if (!evidence.length && failed && (continuation || !checked.size)) throw new Error('推荐来源暂时不可用，请稍后再试。')
@@ -175,7 +183,11 @@ export async function collectEvidence({
   const more = plan.round < 8 && (
     plan.relatedCount < plan.order.length ||
     [...related.keys()].some(id => pages.get(id) !== null) ||
-    [...artists.keys()].some(id => !queried.has(id))
+    (budget.artists > 0 && [...artists.keys()].some(id => !queried.has(id))) ||
+    (profile === 'gems' && plan.order.some(key => {
+      const id = artistIds(byId.get(key))[0]
+      return id && !queried.has(id)
+    }))
   )
   return {
     evidence, failed, continuation: more ? plan : null,
@@ -224,17 +236,24 @@ function commitCoverage(data, pending) {
 }
 
 export async function discover(options) {
-  const { originals, unavailableCount, unavailableIds } =
-    await readOriginals({ ...options, api: timed(options.api) })
-  const result = await collectEvidence({ ...options, originals, sourceId: options.source.id })
-  return { originals, unavailableIds, unavailableCount, ...result }
+  const { source, seedWeights, sourceWeights, sourceIds } = options
+  const { originals, unavailableCount = 0, unavailableIds = [] } = options.originals
+    ? options : await readOriginals({ ...options, api: timed(options.api) })
+  const result = await collectEvidence({ ...options, originals, sourceId: source?.id })
+  return {
+    originals, unavailableIds, unavailableCount, ...result,
+    ...(sourceIds ? { sourceIds } : {}), ...(sourceWeights ? { sourceWeights } : {}),
+    ...(seedWeights ? { seedWeights } : {}), profile: profileKey(options.profile),
+  }
 }
 
 // Fetch a separate pool using ONLY the training split. Never pass the full
 // playlist's candidate lists, artist choices or album filters to the experiment.
 export async function assessDiscovery({ data, source, ...options }) {
   const { train } = splitAlbums(data.originals, data.unavailableIds)
-  const { evidence, failed } = await collectEvidence({ ...options, originals: train, sourceId: source.id })
+  const { evidence, failed } = await collectEvidence({
+    ...options, originals: train, sourceId: source.id, sourceIds: data.sourceIds, profile: 'default',
+  })
   const summary = evaluateCase({
     id: source.id, originals: data.originals, unavailableIds: data.unavailableIds, evidence,
   }, 30)
@@ -243,7 +262,7 @@ export async function assessDiscovery({ data, source, ...options }) {
 
 export const defaultPreferences = Object.freeze({
   exploration: 50, excludeAlbums: true, onlyNewArtists: false, balanced: false, limit: 30,
-  recentPercent: null, lowPercent: null,
+  recentPercent: null, lowPercent: null, profile: 'default',
 })
 
 export function createDiscovery(data, { preferences, exclusions } = {}) {
@@ -255,7 +274,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   const pending = []
   let seen = new Map()
   const displayed = new Map()
-  const options = { ...defaultPreferences, ...preferences }
+  const options = { ...defaultPreferences, profile: profileKey(data.profile), ...preferences }
   // Pending edits affect the next recommendations, never the user's picks.
   let nextSettings
   let manual
@@ -306,12 +325,13 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     // page. Keep that metadata, but allow one more lookup under the new rules.
     const preferences = nextSettings?.preferences || options
     const needsMore = rows.length < preferences.limit || needsVariety(rows)
+      || needsProfileSearch(preferences.profile, rows)
       || (preferences.balanced && needsBalance(rows, preferences))
     if (staged.continuation && (!rows.length || (!staged.supplemented && needsMore))) {
       let extra
       try {
         extra = await collectEvidence({
-          originals: data.originals, continuation: staged.continuation, ...read,
+          originals: data.originals, continuation: staged.continuation, profile: preferences.profile, ...read,
         })
       } catch (error) {
         throwIfAborted(signal)
@@ -420,7 +440,9 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   }
   function advance(previous, result) {
     if (!result.songs.length) return false
-    if (batch.length || displayed.size) history.push({ songs: batch, balance: balancePreferences(options) })
+    if (batch.length || displayed.size) history.push({
+      songs: batch, balance: balancePreferences(options), profile: profileKey(options.profile),
+    })
     commitSettings()
     seen = previous
     displayed.clear()
@@ -464,6 +486,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     get size() { return picked.size },
     pickedInBatch(number) { return pickCounts[number - 1] || 0 },
     get batch() { return visible },
+    get profile() { return history[position]?.profile ?? profileKey(options.profile) },
     get balancePreferences() {
       return history[position] ? history[position].balance : balancePreferences(options)
     },

@@ -1,4 +1,6 @@
 import { mixBalanced } from './balance.mjs'
+import { isBackingTrack } from './expand.mjs'
+import { profileKey, seedPreference, profileScore, styleSupport } from './profiles.mjs'
 
 // All identities, scores and explanations are computed locally from this
 // playlist and the supplied lists. No random sampling or listening history.
@@ -69,10 +71,46 @@ function uniqueSongs(songs) {
   return unique
 }
 
+// Track deficits per playlist, not per song. A shared song fills one slot
+// for the playlist most behind its target, never a slot for every playlist.
+function allocation(weights) {
+  if (!Array.isArray(weights) || weights.length < 2) return
+  const total = weights.reduce((sum, w) => sum + w, 0)
+  const shares = weights.map(w => w / total)
+  const used = weights.map(() => 0)
+  let next = 1
+  const deficit = i => shares[i] * next - used[i]
+  return {
+    priority(sources) {
+      let result = -Infinity
+      for (const i of sources || []) if (shares[i]) result = Math.max(result, deficit(i))
+      return result
+    },
+    credit(sources) {
+      let best
+      for (const i of sources || []) {
+        if (shares[i] && (best === undefined || deficit(i) > deficit(best))) best = i
+      }
+      if (best === undefined) return
+      used[best]++
+      next++
+    },
+  }
+}
+
+// The UI normalizes per-track weights to a mean of one. Bound their effect
+// so a small playlist can still contribute without overriding relevance.
+function seedBias(weights, seed) {
+  const w = weights?.get(id(seed.id))
+  return Number.isFinite(w) && w > 0 ? (w - 1) / (w + 1) : 0
+}
+
 // Greedily cover frequent performers, new albums and distant parts of the
 // playlist. Keeping the nearest selected position costs O(limit * n) time.
-export function chooseSeeds(songs, limit = 12) {
+export function chooseSeeds(songs, limit = 12, { profile, sourceWeights, seedWeights } = {}) {
   const entries = catalog([...uniqueSongs(songs).values()])
+  const quota = allocation(sourceWeights)
+  const preference = entries.map(({ song }) => seedPreference(profile, song) + seedBias(seedWeights, song))
   const frequency = new Map()
   let peak = 1
   for (const { artists } of entries) {
@@ -88,6 +126,7 @@ export function chooseSeeds(songs, limit = 12) {
   const seeds = []
   while (seeds.length < size(limit)) {
     let best = -1
+    let priority = -Infinity
     let winner = -1
     for (const [index, entry] of entries.entries()) {
       if (!distance[index] || entry.versions.some(key => versions.has(key))) continue
@@ -95,14 +134,17 @@ export function chooseSeeds(songs, limit = 12) {
       const fresh = entry.artists.some(a => !performers.has(a))
       const freshAlbum = entry.album && !albums.has(entry.album)
       const score = (fresh ? 4 : 0) + (freshAlbum ? 2 : 0)
-        + familiar / peak + distance[index] / entries.length
-      if (score > best) {
+        + familiar / peak + distance[index] / entries.length + preference[index]
+      const demand = quota?.priority(entry.song.fusionSources) ?? 0
+      if (demand > priority || (demand === priority && score > best)) {
+        priority = demand
         best = score
         winner = index
       }
     }
     if (winner < 0) break
     const entry = entries[winner]
+    quota?.credit(entry.song.fusionSources)
     seeds.push(entry.song)
     entry.artists.forEach(a => performers.add(a))
     entry.versions.forEach(key => versions.add(key))
@@ -157,7 +199,7 @@ export function isExcluded(song, exclusions) {
   return exclusionTest(exclusions)?.(song) ?? false
 }
 
-function collect(originals, evidence, excluded, balanced) {
+function collect(originals, evidence, excluded, metadata, seedWeights) {
   const candidates = new Map()
   for (const { kind, seedId, sourceId, songs, offset = 0, styleTags } of evidence) {
     const seed = originals.get(id(seedId))
@@ -165,6 +207,7 @@ function collect(originals, evidence, excluded, balanced) {
     if (!seed || !source || !strengths.has(kind) || !Array.isArray(songs)) continue
     if (kind === 'similar' && source !== id(seedId)) continue
     const list = kind + '/' + source
+    const bias = seedBias(seedWeights, seed)
     for (const [index, song] of songs.entries()) {
       const key = id(song?.id)
       if (!key) continue
@@ -172,9 +215,10 @@ function collect(originals, evidence, excluded, balanced) {
       const candidate = candidates.get(key)
       // A second source can fill in missing catalogue metadata, but must
       // never replace the primary identity or relax an account exclusion.
-      if (balanced && song.releaseYear) candidate.year ??= song.releaseYear
-      if (balanced && song.popularity > 0) candidate.heat ??= song.popularity
-      if (balanced && kind === 'related' && Array.isArray(styleTags)) {
+      if (isBackingTrack(song)) candidate.backing = true
+      if (metadata && song.releaseYear) candidate.year ??= song.releaseYear
+      if (metadata && song.popularity > 0) candidate.heat ??= song.popularity
+      if (metadata && kind === 'related' && Array.isArray(styleTags)) {
         candidate.styles ??= new Set()
         for (const tag of styleTags) candidate.styles.add(tag)
       }
@@ -186,11 +230,12 @@ function collect(originals, evidence, excluded, balanced) {
       const rank = index + 1 + (kind === 'related' && Number.isSafeInteger(offset) && offset > 0 ? offset : 0)
       if (rank < (candidate.ranks.get(list) ?? Infinity)) candidate.ranks.set(list, rank)
       const match = strengths.get(kind) / Math.log2(2 + (rank - 1) / 4)
+      const weighted = match * (1 + 0.20 * bias)
       const best = candidate.best
-      if (!best || match > best.match ||
-          (match === best.match && (id(seedId) < id(best.seed.id) ||
+      if (!best || weighted > best.weighted ||
+          (weighted === best.weighted && (id(seedId) < id(best.seed.id) ||
            (id(seedId) === id(best.seed.id) && source < best.source)))) {
-        candidate.best = { kind, match, song, seed, source }
+        candidate.best = { kind, match, weighted, song, seed, source }
       }
     }
   }
@@ -272,14 +317,54 @@ function mixSeeds(eligible, exposure, maximum, take) {
   while (filled < maximum && all.some(remaining)) round(all, maximum)
 }
 
+// A special profile should still influence later batches even if there is
+// one candidate per seed. Rotate seeds and (in surprise mode) style tags
+// while keeping playlist weights independent of their original song counts.
+function mixProfile(eligible, exposure, maximum, canTake, take, quota, surprise) {
+  const picked = new Map()
+  const styles = new Set()
+  for (const entry of eligible) {
+    entry.seed = primarySeed(entry)
+    entry.base = entry.score - 0.055 * Math.log2(1 + (exposure?.get(entry.seed) || 0))
+    if (surprise && entry.candidate.styles) entry.tags = [...entry.candidate.styles]
+  }
+  for (let i = 0; i < maximum; i++) {
+    let winner
+    let highest = -Infinity
+    let priority = -Infinity
+    for (const entry of eligible) {
+      if (entry.done) continue
+      const demand = quota?.priority(entry.candidate.best.seed.fusionSources) ?? 0
+      if (demand < priority) continue
+      const variety = entry.tags?.some(tag => !styles.has(tag))
+      const score = entry.base + (variety ? 0.24 : 0) - 0.10 * count(picked, entry.seed)
+      if (demand === priority && score <= highest) continue
+      if (!canTake(entry)) { entry.done = true; continue }
+      winner = entry
+      highest = score
+      priority = demand
+    }
+    if (!winner) break
+    winner.done = true
+    take(winner)
+    quota?.credit(winner.candidate.best.seed.fusionSources)
+    increment(picked, winner.seed)
+    if (winner.tags) for (const tag of winner.tags) styles.add(tag)
+  }
+}
+
 function rank({
   originals = [], evidence = [], unavailableIds = [], exploration = 50, balanced = false,
-  recentPercent, lowPercent,
+  recentPercent, lowPercent, profile, sourceWeights, seedWeights,
   onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [], exclusions, seedExposure,
 }, baseline) {
   const seeds = uniqueSongs(originals)
   const useBalance = balanced && !baseline
-  const pool = collect(seeds, evidence, exclusionTest(exclusions, originals, evidence), useBalance)
+  const mode = baseline ? 'default' : profileKey(profile)
+  const metadata = useBalance || mode !== 'default'
+  const styles = mode === 'precise' || mode === 'surprise' ? styleSupport(evidence) : undefined
+  const pool = collect(seeds, evidence, exclusionTest(exclusions, originals, evidence), metadata,
+    baseline ? undefined : seedWeights)
   const blocked = new Set(Array.from(unavailableIds, id))
   const seen = new Set(Array.from(seenIds, id))
   const entries = catalog([...seeds.values(), ...Array.from(pool.values(), c => c.best.song)])
@@ -307,17 +392,21 @@ function rank({
     if (excludeAlbums && originalAlbums.has(entry.album)) continue
     if (entry.versions.some(k => versions.has(k))) continue
     const candidate = pool.get(entry.id)
-    if (candidate.excluded) continue
+    if (candidate.excluded || candidate.backing) continue
     const known = candidate.fromOriginal || entry.artists.some(a => originalArtists.has(a))
     const newArtist = entry.artists.length > 0 && !known && !entry.song.creditsIncomplete
     if (onlyNewArtists && !newArtist) continue
     if (seen.has(entry.id) || entry.versions.some(k => seenVersions.has(k))) continue
-    const score = baseline ? reciprocalRanks(candidate) : personalized(candidate, known, newArtist, e)
-    if (useBalance) {
+    if (metadata) {
       const song = entry.song
       entry.song = { ...song }
       if (!song.releaseYear && candidate.year) entry.song.releaseYear = candidate.year
       if (!song.popularity && candidate.heat) entry.song.popularity = candidate.heat
+    }
+    let score = baseline ? reciprocalRanks(candidate) : personalized(candidate, known, newArtist, e)
+    if (!baseline) {
+      score = profileScore(mode, score, candidate, entry.song, known, newArtist, styles)
+      if (seedWeights) score = Math.min(1, score * (1 + 0.20 * seedBias(seedWeights, candidate.best.seed)))
     }
     eligible.push({ ...entry, score, newArtist, candidate })
   }
@@ -341,8 +430,19 @@ function rank({
     songs.push({ ...song, score, reason: reason(candidate), seedId: primarySeed(entry), newArtist })
     return true
   }
+  const quota = !baseline && allocation(sourceWeights)
   if (useBalance) mixBalanced(eligible, maximum, seedExposure, canTake, take, { recentPercent, lowPercent })
-  else if (!baseline && seedExposure) mixSeeds(eligible, seedExposure, maximum, take)
+  else if (quota || mode === 'surprise' || (seedExposure && mode !== 'default')) {
+    // Carry fractional shares across pages. A playlist with 1% weight can
+    // still receive a turn even when a single batch has only ten songs.
+    if (quota && seedExposure) {
+      for (const [seedId, n] of seedExposure) {
+        const sources = seeds.get(seedId)?.fusionSources
+        for (let i = 0; i < n; i++) quota.credit(sources)
+      }
+    }
+    mixProfile(eligible, seedExposure, maximum, canTake, take, quota, mode === 'surprise')
+  } else if (!baseline && seedExposure) mixSeeds(eligible, seedExposure, maximum, take)
   else {
     for (const entry of eligible) {
       if (songs.length >= maximum) break
