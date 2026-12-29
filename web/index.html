@@ -13,6 +13,8 @@
     <link rel="icon" href="logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="studio.css" />
     <link rel="stylesheet" href="discover.css" />
+    <link rel="stylesheet" href="workflow.css" />
+    <link rel="stylesheet" href="report.css" />
     <script type="module" src="./entry.mjs"></script>
   </head>
   <body>
@@ -58,7 +60,7 @@
               ></span>
             </h1>
             <p>
-              选一张喜欢的歌单，补全专辑或发现相似歌曲。<br />整张加入，或只选喜欢的歌。原歌单会保留。
+              选一张喜欢的歌单，补全专辑或发现相似歌曲。<br />可以新建歌单，也可以追加到自己的歌单。
             </p>
           </div>
           <div class="signin">
@@ -80,7 +82,7 @@
             <div class="privacy-note">
               <h3><i data-icon="shield"></i>请只扫描本人打开的网页上的二维码</h3>
               <p>
-                请勿分享二维码。拾音是非官方工具。GitHub Pages 提供网页，Cloudflare Worker 临时处理网易云登录凭证，权限可能超出歌单操作范围。确认创建后才会写入新歌单。
+                请勿分享二维码。拾音是非官方工具。GitHub Pages 提供网页，扫码前自动检测两条 Cloudflare 线路。同一个 Worker 临时处理网易云登录凭证，权限可能超出歌单操作范围。确认创建或追加后才会写入。
               </p>
               <p>
                 听歌、红心和收藏专辑记录仅在主动开启对应过滤时查询。会话闲置 15 分钟后过期，最长 2 小时。点击头像退出拾音，不会撤销网易云端的登录。
@@ -111,8 +113,15 @@
             <button data-mode="custom" aria-pressed="false"><i data-icon="list"></i>自选歌曲</button>
             <button data-mode="discover" aria-pressed="false"><i data-icon="sparkles"></i>智能推荐</button>
             <button data-mode="fusion" aria-pressed="false"><i data-icon="merge"></i>歌单融合</button>
+            <button data-mode="report" aria-pressed="false"><i data-icon="report"></i>歌单分析</button>
           </div>
           <p id="modeHint">保留原曲，按下方设置补全专辑并去重。</p>
+        </div>
+        <div class="file-tools" id="fileTools">
+          <button id="importDraft" class="subtle"><i data-icon="restore"></i>导入选歌草稿</button>
+          <button id="importResume" class="subtle"><i data-icon="history"></i>导入续写文件</button>
+          <input type="file" id="draftFile" accept=".json,application/json" hidden>
+          <input type="file" id="resumeFile" accept=".json,application/json" hidden>
         </div>
         <fieldset id="albumTypes" aria-describedby="albumHint">
           <legend>额外扩展</legend>
@@ -217,8 +226,9 @@
                 <i data-icon="sparkles"></i><span id="previewLabel">预览扩展结果</span>
               </button>
             </form>
+            <button type="button" id="saveDraft" class="secondary big" hidden><i data-icon="download"></i>保存选歌草稿</button>
             <p class="fineprint">
-              <i data-icon="shield"></i>只创建新歌单，不会修改原歌单
+              <i data-icon="shield"></i>预览后可新建，或追加到自己的歌单
             </p>
           </aside>
         </div>

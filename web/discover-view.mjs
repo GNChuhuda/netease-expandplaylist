@@ -197,7 +197,8 @@ export async function openDiscovery(options) {
     return
   }
   const saved = cache.savedDiscovery
-  const defaults = saved?.options || defaultPreferences
+  const draft = cache.draft
+  const defaults = saved?.options || draft?.preferences || defaultPreferences
   const weightTotal = source.fusion?.weights.reduce((a, b) => a + b, 0)
   const share = weight => {
     const percent = 100 * weight / weightTotal
@@ -288,6 +289,8 @@ export async function openDiscovery(options) {
   const start = $('startDiscovery')
   const loading = $('discoveryLoading')
   const status = $('recCoverage')
+  if (draft) $('recPolicy').textContent = '草稿含 ' + draft.selectedCount +
+    ' 首勾选。点「开始智能推荐」读取来源并恢复已看批次和勾选。账号过滤和手动排除未保存，新设置只影响后续推荐。'
   range.value = defaults.exploration
   limit.value = String(defaults.limit)
   for (const key of switches) $(key).checked = !!defaults[key]
@@ -346,7 +349,10 @@ export async function openDiscovery(options) {
         saved.setExclusions(exclusions)
         cache.discovery = saved
         delete cache.savedDiscovery
-      } else cache.discovery = createDiscovery(data, { preferences, exclusions })
+      } else {
+        cache.discovery = createDiscovery(data, { preferences, exclusions, draft })
+        delete cache.draft
+      }
     } catch (error) {
       if (run.aborted) return
       if (error.status === 401 || error.status === 409) return expired(error)
@@ -365,15 +371,21 @@ export async function openDiscovery(options) {
     }
     signal.removeEventListener('abort', cancel)
     $('discoverySetup').remove()
-    showRecommendations(options, filters, ratios)
+    showRecommendations(options, filters, ratios, draft)
     $('recBulk').scrollIntoView({ block: 'nearest' })
   }
 }
 
-function showRecommendations({ cache, signal, expired, source, changed }, filters, ratios) {
+function showRecommendations({ cache, signal, expired, source, changed }, filters, ratios, draft) {
   const state = cache.discovery
   const { data, options: prefs, picked } = state
   const warnings = []
+  if (draft) {
+    const missing = draft.selectedCount - state.size
+    warnings.push('已恢复 ' + state.size + ' 首勾选。' +
+      (missing ? '另有 ' + missing + ' 首已在原歌单里或不可用。' : '') +
+      '旧批次显示保存时的信息，点「本批推荐」可继续挑选。')
+  }
   if (data.unavailableCount) warnings.push(data.unavailableCount + ' 首原曲详情缺失，已跳过。')
   if (data.failed) warnings.push('部分来源暂不可用，已用其余来源推荐。')
   const policy = $('recPolicy')
@@ -441,7 +453,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   toggle.onchange = () => { state.includeOriginals = toggle.checked; changed() }
   $('evaluate').onclick = () => offerEvaluation(state, source, expired)
   $('evaluate').hidden = !!source.fusion
-  let selectedOnly = false
+  let selectedOnly = !!draft && state.size > 0
   let refill
   let background
   let startTimer

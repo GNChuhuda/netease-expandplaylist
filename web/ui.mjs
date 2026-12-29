@@ -1,13 +1,16 @@
 import { icon } from './icons.mjs'
-import { API_ORIGIN } from './endpoint.mjs'
+import { API_ORIGIN, BACKUP_ORIGIN } from './endpoint.mjs'
 import { throwIfAborted } from './expand.mjs'
 
 export const $ = (id) => document.getElementById(id)
-// The only permitted API endpoint is set at release time. Reject URL paths,
-// ports, credentials, query strings and non-Worker hosts before any request.
+// The two endpoints are pinned by the release. No URL, file or browser
+// storage value can redirect a login or a playlist operation.
 const workerHost = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/
 const methods = new Set(['qr', 'check', 'session', 'logout', 'playlists', 'tracks', 'album', 'create', 'add',
-  'similar', 'related', 'popular', 'exclusions'])
+  'similar', 'related', 'popular', 'exclusions', 'inspect', 'append'])
+export const hasBackup = BACKUP_ORIGIN === 'https://shiyin-connect.pages.dev' &&
+  API_ORIGIN === 'https://shiyin-playlist.netease-expandplaylist.workers.dev'
+let endpoint = API_ORIGIN
 
 export function newTabId() {
   if (typeof crypto !== 'undefined') {
@@ -34,6 +37,7 @@ let applied = 0
 let lastLogout = 0
 export function setApiAccount(user) {
   if (!user) {
+    endpoint = API_ORIGIN
     tab = undefined
     envelope = ''
   }
@@ -85,10 +89,10 @@ document.addEventListener(
 
 // Probe only the Worker. Never send, read back into or renew the current
 // login session, even if this finishes after the user has retried.
-export async function probeConnection(signal) {
+async function probe(origin, signal) {
   if (window.self !== window.top || !workerHost.test(API_ORIGIN)) return 'config'
   try {
-    const response = await fetch(API_ORIGIN + '/api/session', {
+    const response = await fetch(origin + '/api/session', {
       method: 'POST',
       mode: 'cors',
       credentials: 'omit',
@@ -106,6 +110,43 @@ export async function probeConnection(signal) {
   } catch {
     return 'network'
   }
+}
+
+// Race anonymous, read-only probes, never QR requests or authenticated
+// calls. A late losing response has no access to the active envelope.
+async function reachable(signal, avoid) {
+  throwIfAborted(signal)
+  const lines = [API_ORIGIN, BACKUP_ORIGIN].filter(line => line !== avoid)
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  const timer = setTimeout(cancel, 6500)
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    return await Promise.any(lines.map(async origin => {
+      const status = await probe(origin, controller.signal)
+      if (status !== 'ok') throw status
+      return { status, origin }
+    }))
+  } catch (error) {
+    return {status: error.errors?.find(reason => reason !== 'network') || 'network'}
+  } finally {
+    clearTimeout(timer)
+    cancel()
+    signal?.removeEventListener('abort', cancel)
+  }
+}
+export async function probeConnection(signal) {
+  if (!hasBackup) return probe(API_ORIGIN, signal)
+  return (await reachable(signal)).status
+}
+export function currentLine() { return endpoint }
+export async function pickLoginLine(signal, avoid) {
+  if (!hasBackup) return 'ok'
+  const selected = await reachable(signal, avoid)
+  throwIfAborted(signal)
+  if (tab || envelope || accountId) throw new Error('请在新的登录流程中选择线路。')
+  if (selected.origin) endpoint = selected.origin
+  return selected.status
 }
 
 export async function api(method, data = {}, signal) {
@@ -159,7 +200,7 @@ async function request(method, data, signal, background) {
     }
   }
   try {
-    response = await fetch(API_ORIGIN + '/api/' + method, {
+    response = await fetch(endpoint + '/api/' + method, {
       method: 'POST',
       cache: 'no-store',
       credentials: 'omit',
@@ -202,8 +243,9 @@ async function request(method, data, signal, background) {
       if (incoming) {
         envelope = incoming
         applied = requestId
-      } else if (method === 'qr' || method === 'create' ||
+      } else if (method === 'qr' || method === 'create' || method === 'inspect' ||
         (method === 'check' && value.code === 803)) {
+        if (method === 'inspect') throw new Error('无法核实目标歌单会话，请重新核对。')
         throw new Error(method === 'create'
           ? '未能确认写入会话，请先在网易云音乐中检查新歌单，避免重复创建。'
           : '无法建立登录会话，请刷新二维码重试。')

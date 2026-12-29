@@ -14,6 +14,7 @@ const online = [
   'recommend.mjs', 'evaluation.mjs', 'discovery.mjs', 'discover-view.mjs', 'discover.css',
   'filter-state.mjs', 'balance.mjs', 'star-note.woff2', 'star-note-OFL.txt',
   'profiles.mjs', 'fusion.mjs', 'fusion-view.mjs',
+  'report.mjs', 'report.css', 'drafts.mjs', 'resume.mjs', 'transfer-view.mjs', 'workflow.css',
 ]
 const offline = [
   ...shared, 'covers.png', 'demo.mjs', 'example.library.json', 'icons.mjs',
@@ -22,6 +23,8 @@ const offline = [
 ]
 const worker = /^https:\/\/shiyin-playlist\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/
 const origin = process.argv[2] ?? API_ORIGIN
+const backup = origin === 'https://shiyin-playlist.netease-expandplaylist.workers.dev'
+  ? 'https://shiyin-connect.pages.dev' : ''
 if (!worker.test(origin) || origin.includes('.example.')) {
   throw new Error('请指定自己已部署的 shiyin-playlist Worker 的 HTTPS 来源。')
 }
@@ -43,12 +46,13 @@ for (const [folder, names, destination] of [['web', online, out], ['docs', offli
   for (const name of names) {
     const target = join(destination, name)
     if (destination === out && name === 'endpoint.mjs') {
-      await writeFile(target, 'export const API_ORIGIN = ' + JSON.stringify(origin) + '\n')
+      await writeFile(target, 'export const API_ORIGIN = ' + JSON.stringify(origin) +
+        '\nexport const BACKUP_ORIGIN = ' + JSON.stringify(backup) + '\n')
     } else if (name === 'index.html') {
       const isOffline = folder === 'docs'
       const template = isOffline
         ? await readFile(join(root, folder, name), 'utf8')
-        : html.replace("connect-src 'none';", 'connect-src ' + origin + ';')
+        : html.replace("connect-src 'none';", 'connect-src ' + [origin, backup].filter(Boolean).join(' ') + ';')
       await writeFile(target, withGuide(template, manual, isOffline))
     } else {
       await copyFile(join(root, shared.includes(name) ? 'docs' : folder, name), target)

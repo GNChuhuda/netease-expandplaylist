@@ -157,7 +157,7 @@ test('预检仅允许指定 Pages 来源、POST 和四个请求头，不发送�
   }
   for (const name of [
     'qr', 'check', 'playlists', 'tracks', 'album', 'create', 'add', 'logout', 'session',
-    'similar', 'popular', 'related', 'exclusions',
+    'similar', 'popular', 'related', 'exclusions', 'inspect', 'append',
   ]) {
     const res = await preflight({}, '/api/' + name)
     assert.equal(res.status, 204)
@@ -226,6 +226,8 @@ test('跨站请求只允许指定 Pages 来源和有效的标签页标识，未�
   await b.deny('album', { id: 8 })
   await b.deny('create', { name: '新歌单', privacy: 10 })
   await b.deny('add', { id: 89, ids: [1] })
+  await b.deny('inspect', { id: 7 }, {}, 401)
+  await b.deny('append', { id: 7, ids: [1], confirm: true }, {}, 401)
   assert.deepEqual(b.writes, [])
 })
 
@@ -364,6 +366,176 @@ test('只允许向本次会话创建的新歌单追加，每次最多 100 首', 
   await other.login()
   await other.deny('add', batch)
   assert.deepEqual(other.writes, [])
+})
+
+// Separate simulated upstream state for each browser. A detail response can
+// change between inspection, confirmation and the next batch.
+function existingList(b, ids = [1, 2]) {
+  const playlist = {
+    id: 7, name: '晚风', userId: 42, creator: { userId: '42', nickname: '不返回' },
+    specialType: 0, subscribed: false, privacy: 10, description: '不返回',
+    trackIds: ids.map(id => ({ id, extra: '不返回' })),
+  }
+  b.api.playlist_detail = ({ cookie }) => {
+    assert.equal(cookie.MUSIC_U, 'login-secret-42')
+    return ok({ playlist: { trackCount: playlist.trackIds.length, ...playlist } })
+  }
+  const record = b.api.playlist_tracks
+  b.api.playlist_tracks = input => {
+    const result = record(input)
+    playlist.trackIds.push(...input.tracks.split(',').map(id => ({ id })))
+    return result
+  }
+  return playlist
+}
+
+test('仅本人创建的普通歌单可追加，核对只返回编号、名称、可见范围和全部曲目编号', async () => {
+  const b = browser()
+  await b.login()
+  const ids = Array.from({ length: 5001 }, (_, i) => i + 1)
+  const playlist = existingList(b, ids.map(String))
+  b.api.user_playlist = () => ok({ playlist: [
+    playlist, { id: 8, specialType: '0', creator: { userId: 42 } },
+    { id: 9, specialType: 5, userId: 42 }, { id: 10, specialType: 0, userId: 43 },
+    { id: 11, specialType: 0, userId: 42, subscribed: true },
+    { id: 12, userId: 42 }, { id: 13, specialType: null, userId: 42 },
+  ] })
+  const { playlists } = await b.post('playlists')
+  assert.deepEqual(playlists.filter(row => row.appendable).map(row => row.id), [7, 8])
+  assert.deepEqual(await b.post('inspect', { id: 7 }), { id: 7, name: '晚风', private: true, ids })
+  playlist.privacy = '0'
+  assert.equal((await b.post('inspect', { id: '7' })).private, false)
+  delete playlist.privacy
+  assert.equal((await b.post('inspect', { id: 7 })).private, null)
+  assert.deepEqual(b.writes, [])
+})
+
+test('追加要求核对同一目标并明确确认，不能借用新建歌单的写入权限', async () => {
+  const b = browser()
+  await b.login()
+  const playlist = existingList(b, [])
+  const batch = { id: 7, ids: [1], confirm: true }
+  await b.deny('append', batch, {}, 403)
+  await b.deny('inspect', { id: 7, userId: 42 }, {}, 400)
+  await b.post('inspect', { id: 7 })
+  await b.deny('add', { id: 7, ids: [1] }, {}, 403)
+  await b.deny('append', { ...batch, id: 8 }, {}, 403)
+  for (const change of [
+    { id: 0 }, { ids: [] }, { ids: ['5', false] }, { ids: [Number.MAX_SAFE_INTEGER + 1] },
+    { ids: Array(101).fill(5) }, { confirm: undefined }, { confirm: 'true' }, { confirm: 1 },
+    { confirm: false }, { op: 'del' }, { pid: 8 }, { owner: 42 },
+  ]) await b.deny('append', { ...batch, ...change }, {}, 400)
+  playlist.id = 8
+  await b.post('inspect', { id: 8 })
+  await b.deny('append', batch, {}, 403)
+  assert.deepEqual(b.writes, [])
+  await b.post('create', { name: '新歌单', privacy: 10 })
+  await b.deny('append', { ...batch, id: 8 }, {}, 403)
+  await b.deny('append', { ...batch, id: 89 }, {}, 403)
+  await b.post('inspect', { id: 8 })
+  await b.post('add', { id: 89, ids: [42] })
+  assert.deepEqual(b.writes.at(-1), { op: 'add', pid: 89, tracks: '42' })
+})
+
+test('每批复核目标，拒绝红心、其他账号、归属冲突、可见范围变化和不完整曲目列表', async () => {
+  const b = browser()
+  await b.login()
+  const playlist = existingList(b)
+  await b.post('inspect', { id: 7 })
+  const batch = { id: 7, ids: [5], confirm: true }
+  const initial = b.api.playlist_detail
+  for (const override of [
+    { id: 99 }, { userId: 43 }, { creator: { userId: 43 } }, { userId: null, creator: null },
+    { subscribed: true }, { specialType: 5 }, { specialType: '10' }, { specialType: undefined },
+    { specialType: null }, { specialType: false },
+  ]) {
+    b.api.playlist_detail = args => ok({ playlist: { ...initial(args).body.playlist, ...override } })
+    await b.deny('inspect', { id: 7 }, {}, 403)
+    await b.deny('append', batch, {}, 403)
+  }
+  for (const override of [
+    { trackIds: null }, { trackCount: 3 }, { trackCount: undefined },
+    { trackIds: [{ id: 1 }, { id: 0 }] }, { name: '' },
+  ]) {
+    b.api.playlist_detail = args => ok({ playlist: { ...initial(args).body.playlist, ...override } })
+    await b.deny('inspect', { id: 7 }, {}, 502)
+    await b.deny('append', batch, {}, 502)
+  }
+  b.api.playlist_detail = initial
+  playlist.privacy = 0
+  await b.deny('append', batch, {}, 403)
+  assert.deepEqual(b.writes, [])
+})
+
+test('跨账号、跨标签页与上游身份变化不能追加，核对与写入使用同一身份', async () => {
+  const a = browser()
+  const b = browser(a.env, { id: 43, name: '另一账号', avatar: '' })
+  await Promise.all([a.login(), b.login()])
+  existingList(a)
+  const owner = a.api.playlist_detail
+  a.api.playlist_detail = args => ({ ...owner(args), cookie: ['MUSIC_U=unexpected-change; Path=/'] })
+  await a.post('inspect', { id: 7 })
+  const batch = { id: 7, ids: [5], confirm: true }
+  await b.deny('append', batch, { 'X-Studio-Session': a.token() }, 401)
+  await a.deny('append', batch, { 'X-Studio-User': '43' }, 409)
+  await a.deny('append', batch, { 'X-Studio-Tab': randomUUID() }, 401)
+  const login = a.api.login_status
+  a.api.login_status = () => ok({ data: { profile: { userId: 43 } } })
+  await a.deny('inspect', { id: 7 }, {}, 401)
+  await a.deny('append', batch, {}, 401)
+  assert.deepEqual(a.writes, [])
+  assert.deepEqual(b.writes, [])
+  a.api.login_status = login
+  await a.post('append', batch)
+  assert.deepEqual(a.writes, [{ op: 'add', pid: 7, tracks: '5' }])
+})
+
+test('按最新曲目去重，重复请求不写入，可在同一目标连续追加百首批次', async () => {
+  const b = browser()
+  await b.login()
+  const playlist = existingList(b)
+  await b.post('inspect', { id: 7 })
+  playlist.trackIds.push({ id: 3 })
+  const batch = { id: '7', ids: [1, 3, '8', 8, 9], confirm: true }
+  assert.deepEqual(await b.post('append', batch), { id: 7, added: 2, skipped: 2 })
+  assert.deepEqual(await b.post('append', batch), { id: 7, added: 0, skipped: 4 })
+  assert.deepEqual(b.writes, [{ op: 'add', pid: 7, tracks: '8,9' }])
+  const ids = Array.from({ length: 100 }, (_, i) => i + 10)
+  assert.deepEqual(await b.post('append', { ...batch, ids }), { id: 7, added: 100, skipped: 0 })
+  assert.equal(b.writes.length, 2)
+  assert.deepEqual((await b.post('inspect', { id: 7 })).ids, [1, 2, 3, 8, 9, ...ids])
+})
+
+test('写入中断、部分写入与成功响应丢失均不自动重试，重新扫码后可先核对再只补缺失', async () => {
+  for (const failure of ['partial', 'lost', 'timeout']) {
+    const b = browser()
+    await b.login()
+    const playlist = existingList(b)
+    const batch = { id: 7, ids: [3, 4], confirm: true }
+    await b.post('inspect', { id: 7 })
+    const write = b.api.playlist_tracks
+    let attempts = 0
+    b.api.playlist_tracks = input => {
+      attempts++
+      if (failure !== 'timeout') write({ ...input, tracks: failure === 'partial' ? '3' : '3,4' })
+      if (failure === 'partial') return ok({})
+      throw new Error('login-secret-42')
+    }
+    await b.deny('append', batch, {}, 502)
+    assert.equal(attempts, 1)
+    b.api.playlist_tracks = write
+    await b.post('logout')
+    await b.login()
+    await b.deny('append', batch, {}, 403)
+    const current = await b.post('inspect', { id: 7 })
+    const missing = batch.ids.filter(id => !current.ids.includes(id))
+    assert.equal(missing.length, failure === 'partial' ? 1 : failure === 'lost' ? 0 : 2)
+    const writes = b.writes.length
+    await b.post('append', batch)
+    assert.equal(b.writes.length, writes + Number(!!missing.length))
+    if (missing.length) assert.equal(b.writes.at(-1).tracks, missing.join(','))
+    assert.deepEqual(playlist.trackIds.map(track => Number(track.id)), [1, 2, 3, 4])
+  }
 })
 
 test('密钥轮换后，旧会话不再能调用账号接口', async () => {
@@ -842,10 +1014,13 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
   const env = { SESSION_KEY: randomBytes(32).toString('hex') }
   const tab = randomUUID()
   const calls = []
+  const identityUrl = 'https://music.163.com/weapi/w/nuser/account/get'
+  const detailUrl = 'https://interface.music.163.com/eapi/v6/playlist/detail'
+  const writeUrl = 'https://interface.music.163.com/eapi/playlist/manipulate/tracks'
   const fake = new Map([
     ['https://interface.music.163.com/eapi/login/qrcode/unikey', { code: 200, unikey: 'fake-key' }],
     ['https://interface.music.163.com/eapi/login/qrcode/client/login', { code: 803 }],
-    ['https://music.163.com/weapi/w/nuser/account/get', {
+    [identityUrl, {
       code: 200, profile: { userId: 42, nickname: '测试用户', phone: 'not-for-client' },
     }],
     ['https://music.163.com/weapi/user/playlist', { code: 200, playlist: [] }],
@@ -857,7 +1032,7 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
     ['https://interface.music.163.com/eapi/song/like/get', { code: 200, ids: [] }],
     ['https://music.163.com/weapi/album/sublist', { code: 200, data: [] }],
     ['https://music.163.com/weapi/playlist/create', { code: 200, id: 50 }],
-    ['https://interface.music.163.com/eapi/playlist/manipulate/tracks', { code: 200 }],
+    [writeUrl, { code: 200 }],
   ])
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.method, 'POST')
@@ -875,6 +1050,11 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
     const data = fake.get(url)
     assert.ok(data)
     calls.push(url)
+    if (url === writeUrl && fake.has(detailUrl)) {
+      const { playlist } = fake.get(detailUrl)
+      playlist.trackIds.push({ id: 6 })
+      playlist.trackCount++
+    }
     const res = Response.json(data)
     if (data.code === 803) {
       res.headers.append('Set-Cookie', 'MUSIC_U=fake-login; HttpOnly; Path=/')
@@ -915,8 +1095,17 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
   }
   assert.deepEqual(await invoke('create', { name: '测试歌单', privacy: 10 }), { id: 50 })
   assert.deepEqual(await invoke('add', { id: 50, ids: [1, 5] }), {})
-  assert.deepEqual(await invoke('logout'), {})
-  assert.equal(session, 'clear')
   const rankingUrl = 'https://music.163.com/weapi/v1/play/record'
   assert.deepEqual(calls, [...fake.keys()].flatMap(url => url === rankingUrl ? [url, url] : [url]))
+  const previous = calls.length
+  fake.set(detailUrl, { code: 200, playlist: {
+    id: 70, name: '本人的歌单', privacy: 10, userId: 42, specialType: 0,
+    trackCount: 1, trackIds: [{ id: 5 }], description: 'not-for-client',
+  } })
+  assert.deepEqual(await invoke('inspect', { id: 70 }), { id: 70, name: '本人的歌单', private: true, ids: [5] })
+  assert.deepEqual(await invoke('append', { id: 70, ids: [5, 6], confirm: true }),
+    { id: 70, added: 1, skipped: 1 })
+  assert.deepEqual(calls.slice(previous), [identityUrl, detailUrl, identityUrl, detailUrl, writeUrl, detailUrl])
+  assert.deepEqual(await invoke('logout'), {})
+  assert.equal(session, 'clear')
 })

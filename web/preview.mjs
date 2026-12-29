@@ -1,5 +1,6 @@
 import { analyze, publish } from './expand.mjs'
 import { loadFusion } from './fusion-view.mjs'
+import { checkpoint, chooseTarget, resumeRecord, saveResume, transferApi } from './transfer-view.mjs'
 import { skippedAlbumsNote } from './picker.mjs'
 import { icon } from './icons.mjs'
 import {
@@ -155,8 +156,10 @@ export async function preview(options) {
     totalSongs: songs.length,
     newPlaylistId: null,
   }
-  const action = ['确认创建', () => write(options, result, record), 'primary']
-  dialog(
+  const action = ['确认创建', () => {
+    if (!previewSignal.aborted) write(options, result, record, $('checkpoint').checked)
+  }, 'primary']
+  const previewSignal = dialog(
     options.recommended ? '推荐歌单预览' : result.fusion ? '融合歌单预览' : options.custom ? '自选歌单预览' : '扩展预览',
     `
     <div class="summary">
@@ -202,19 +205,22 @@ export async function preview(options) {
     }
     ${result.skippedBackingCount ? `<p class="notice">已跳过 ${result.skippedBackingCount} 首伴奏，仅过滤新增曲目。</p>` : ''}
     ${skippedAlbumsNote(result, options.custom ? '继续选歌' : '返回设置')}
+    ${checkpoint}
     <div class="tabs" id="songFilters" ${result.fusion ? 'hidden' : ''}>
       <button>全部歌曲</button><button ${
         addedCount ? '' : 'disabled'
       }>仅看新增</button>
     </div>
     <ul id="tracks"></ul><button class="subtle" id="more"></button>`,
-    [[options.custom ? '继续选歌' : '返回设置'], action],
+    [[options.custom ? '继续选歌' : '返回设置'],
+      ['追加到已有歌单', () => chooseTarget(options, result, () => preview({...options, cache:{result}}))], action],
     { wide: true },
   )
+  $('actions').children[1].id = 'appendChoice'
   showTracks(result)
 }
 
-async function write(options, result, record) {
+async function write(options, result, record, backup) {
   const { name, privacy, expired, save } = options
   const signal = progressDialog(true)
   let failure
@@ -223,8 +229,14 @@ async function write(options, result, record) {
       result,
       name,
       privacy,
-      api: (method, body) => api(method, body, signal),
-      onProgress: progress,
+      api: async (method, body) => {
+        if (backup && method === 'add') {
+          await saveResume(options.user, body.id, record.songIds, signal)
+          backup = false
+        }
+        return transferApi(method, body, signal)
+      },
+      onProgress: step => { if (!signal.aborted) progress(step) },
     })
     record.written = record.totalSongs
   } catch (error) {
@@ -253,7 +265,7 @@ async function write(options, result, record) {
             ' 首歌曲。'
           : ''
       }请先在网易云音乐中核实结果，避免重复创建。`
-  dialog(
+  const outcome = dialog(
     status,
     `
     <div class="outcome">
@@ -265,7 +277,11 @@ async function write(options, result, record) {
       }</p>
       ${backupButtons()}
     </div>`,
-    [['完成', closeDialog, 'primary']],
+    failure && record.newPlaylistId
+      ? [['关闭'], ['下载续写文件', () => saveResume(options.user, record.newPlaylistId, record.songIds, outcome)
+        .catch(() => { if (!outcome.aborted) $('content').querySelector('.muted').textContent = '下载失败，请在扩展记录中重新下载。' })],
+        ['核对续写', () => resumeRecord(options, record), 'primary']]
+      : [['完成', closeDialog, 'primary']],
   )
   bindBackup($('content'), record)
 }

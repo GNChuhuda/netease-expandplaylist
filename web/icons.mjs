@@ -15,6 +15,8 @@ const shapes = {
   globe:
     '<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.4" ry="9.5"/><path d="M3 12h18"/>',
   merge: '<path d="M5 20v-2a7 7 0 0 1 7-7V3m7 17v-2a7 7 0 0 0-7-7m-4-4 4-4 4 4"/>',
+  report: '<path d="M3 3v17h18M8 15v-4m5 4V5m5 10V8"/>',
+  restore: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
   sparkles:
     '<path d="M10 4c1.2 6.8 2.2 7.8 9 9-6.8 1.2-7.8 2.2-9 9-1.2-6.8-2.2-7.8-9-9 6.8-1.2 7.8-2.2 9-9Zm9-3v7m-3.5-3.5h7M20 17v4m-2-2h4"/>',
   shield: '<path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.3 2.3L16 9"/>',

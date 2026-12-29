@@ -27,10 +27,11 @@ LINE, GRAY, WHITE = "#DEE1E6", "#F4F6F8", "#FFFFFF"
 TITLES = [
     "快速上手", "扫码登录与全部扩展", "额外扩展哪些专辑", "自选歌曲", "专辑视图与伴奏过滤",
     "智能推荐", "七种推荐模式", "均衡发现", "换批与补选", "过滤听过的歌和歌手", "推荐来源与效果评估",
-    "歌单融合", "创建与备份", "离线练习与隐私", "常见问题",
+    "歌单融合", "歌单分析", "选歌草稿", "创建与备份", "追加与续写", "离线练习与隐私", "常见问题",
 ]
 LINKS = {"扫码登录": 2, "全部扩展": 2, "自选歌曲": 4, "智能推荐": 6, "歌单融合": 12,
-         "创建与备份": 13, "离线练习": 14, "隐私与退出": 14, "常见问题": 15}
+         "歌单分析": 13, "选歌草稿": 14, "创建与备份": 15, "追加与续写": 16,
+         "离线练习": 17, "隐私与退出": 17, "常见问题": 18}
 
 
 def sections():
@@ -88,7 +89,7 @@ class Manual:
         self.c = canvas.Canvas(str(out), pagesize=A4, pageCompression=1, invariant=1)
         self.c.setTitle("拾音网页版使用手册")
         self.c.setAuthor("拾音")
-        self.c.setSubject("网易云歌单扩展、自选歌曲、智能推荐与歌单融合图文指南")
+        self.c.setSubject("网易云歌单扩展、智能推荐、歌单融合与分析、选歌草稿和追加续写图文指南")
         self.page = 0
 
     def rect(self, x, top, w, h, fill, radius=0):
@@ -244,13 +245,13 @@ class Manual:
     def index(self):
         self.heading("手册目录")
         for entries in [
-            [(2, "登录与扩展"), (3, "专辑类型"), (4, "自选歌曲"), (5, "专辑与伴奏")],
-            [(6, "智能推荐"), (7, "推荐模式"), (8, "均衡发现"), (9, "换批补选")],
-            [(10, "账号过滤"), (11, "推荐评估"), (12, "歌单融合"), (13, "创建备份")],
-            [(14, "离线练习"), (14, "隐私与退出"), (15, "常见问题")],
+            [(2, "登录与扩展"), (3, "专辑类型"), (4, "自选歌曲"), (5, "专辑与伴奏"), (6, "智能推荐")],
+            [(7, "推荐模式"), (8, "均衡发现"), (9, "换批补选"), (10, "账号过滤"), (11, "推荐评估")],
+            [(12, "歌单融合"), (13, "歌单分析"), (14, "选歌草稿"), (15, "创建备份"), (16, "追加续写")],
+            [(17, "离线练习"), (17, "隐私与退出"), (18, "常见问题")],
         ]:
             for col, (page, label) in enumerate(entries):
-                x = LEFT + col * (SPAN + 14) / 4
+                x = LEFT + col * (SPAN + 14) / 5
                 self.label(f"{page:02}", x, self.y, 10.5, RED, True, to=page)
                 self.label(label, x + 21, self.y, 10.5, INK, to=page)
             self.y += 22
@@ -260,7 +261,7 @@ class Manual:
         intro = src.pop("拾音网页版使用手册")
         self.start("拾音网页版使用手册")
         self.para(intro[1], 11.2, 13)
-        self.image(intro[2], 390)
+        self.image(intro[2], 354)
         self.table(intro[4], [.40, .60], size=10.4, pad=5)
         self.index()
 
@@ -385,23 +386,58 @@ class Manual:
         self.steps(recommend, 11.3)
         self.para(weights, 11.0, note=True)
 
-        verify, pic, after, formats, interrupted = src.pop("创建与备份")
+        about, items = src.pop("歌单分析")
+        requests, share = src.pop("怎样查看曲风和专辑完整度")
         self.start()
-        self.steps(verify)
+        self.para(about, 11.6)
+        self.heading("怎样读懂报告")
+        self.table(items, [.26, .74], 11.1, 10)
+        self.heading("查询曲风和专辑完整度")
+        self.steps(requests, 11.4, 11)
+        self.para(share, 11.1, note=True)
+
+        about, steps = src.pop("选歌草稿")
+        modes, details, caution = src.pop("导入后能恢复哪些内容")
+        self.start()
+        self.para(about, 11.5)
+        self.heading("保存后，改天接着挑")
+        self.steps(steps, 11.4, 10)
+        self.heading("导入后能恢复哪些内容")
+        self.table(modes, [.24, .76], 10.9, 8)
+        self.para(details, 11.1)
+        self.para(caution, 11, note=True)
+
+        verify, pic, after = src.pop("创建与备份")
+        formats, = src.pop("几种文件有什么区别")
+        self.start()
+        self.steps(verify, 10.9)
         self.y += 4
-        self.image(pic, 253, 11)
+        self.image(pic, 247, 11)
         self.steps(after, 10.6, 6)
-        self.table(formats, [.27, .51, .22], 10.1, 5)
-        self.para(interrupted, 10.3, note=True)
+        self.heading("几种文件有什么区别")
+        self.table(formats, [.27, .41, .32], 10.2, 6)
+
+        about, steps = src.pop("追加与续写")
+        resume, example, caution, files = src.pop("中断后怎样核对续写")
+        self.start()
+        self.para(about, 11.3, note=True)
+        self.heading("追加到已有歌单")
+        self.steps(steps, 11.3, 9)
+        self.heading("中断后怎样核对续写")
+        self.steps(resume, 11.3, 9)
+        self.para(example, 11.1)
+        self.para(caution, 11.1, note=True)
+        self.para(files, 11.1)
 
         about, practice = src.pop("离线练习")
-        privacy, logout, _ = src.pop("隐私与退出")
+        routing, privacy, logout, _ = src.pop("隐私与退出")
         self.start()
         self.heading("用示例文件练习，不用登录")
         self.para(about, 11.5)
         self.steps(practice, 11.8, 14)
         self.para("**导入前请确认文件类型。** 扫码版的 JSON 备份缺少专辑信息。请选择带有专辑信息的完整曲库，文件不超过 10 MB。", note=True)
         self.heading("扫码版的隐私与退出")
+        self.para(routing, 11.5)
         self.para(privacy, 11.5)
         self.para("连续 15 分钟没有有效前台请求，或登录满 2 小时，会话就会过期。后台预查不会延长登录时间。退出、刷新或关闭页面会清空本页记录。", 11.5)
         self.para(logout, 11.3, note=True)

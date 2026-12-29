@@ -1,7 +1,7 @@
 import api from './api/index.js'
 import { handleApi, pagesOrigin } from './online.mjs'
 
-const routes = /^\/api\/(qr|check|logout|session|playlists|tracks|album|similar|related|popular|exclusions|create|add)$/
+const routes = /^\/api\/(qr|check|logout|session|playlists|tracks|album|similar|related|popular|exclusions|create|add|inspect|append)$/
 const requestHeaders = new Set([
   'content-type',
   'x-studio-tab',

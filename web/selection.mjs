@@ -1,9 +1,10 @@
 // analyze() deduplicates IDs and puts the original songs first. Keep selection
 // independent of the displayed page, search results and the cached analysis.
-export function createSelection(result) {
+export function createSelection(result, selectedIds = []) {
   const positions = new Map(result.songs.map((s, i) => [Number(s.id), i]))
   const metadata = new Map(result.albums.map((a) => [Number(a.id), a]))
-  const selected = new Set()
+  // Drafts can only check songs present in this fresh, filtered analysis.
+  const selected = new Set(selectedIds.filter(id => positions.has(id)))
   const has = (song) => selected.has(Number(song.id))
   const isOriginal = (song) =>
     positions.get(Number(song.id)) < result.originalCount

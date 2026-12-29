@@ -4,6 +4,7 @@
 import { allowRequest } from './traffic.mjs'
 import { Failure, check, validId, verified } from './checks.mjs'
 import { exclusions } from './exclusions.mjs'
+import { appendable, transfer } from './append.mjs'
 import albumInfo from './album.cjs'
 
 export const pagesOrigin = 'https://gnchuhuda.github.io'
@@ -243,6 +244,7 @@ async function playlists(get, uid) {
           count: p.trackCount || 0,
           private: Number(p.privacy) === 10,
           owned: Number(p.userId ?? p.creator?.userId) === Number(uid),
+          appendable: appendable(p, uid),
         })
     if (!data.more) return { playlists: [...lists.values()] }
     verified(lists.size > previous, '歌单列表已变化，请刷新重试')
@@ -454,6 +456,21 @@ export async function handleApi(req, env, api) {
         result = { songs: songs.map((s) => song(s, album)), album: albumInfo(album) }
         break
       }
+      case 'inspect':
+      case 'append': {
+        // Use the same authenticated cookie for identity, ownership and the
+        // write. A Set-Cookie on a read cannot switch accounts mid-operation.
+        const pinned = (key, params) => {
+          check(state.exp > Date.now() && state.end > Date.now(), 401, expired)
+          if (key === 'playlist_tracks') check(!req.signal?.aborted)
+          return call(api, key, { ...state.cookie }, params)
+        }
+        result = await transfer(method, input, pinned, state.user.id, state.appendTarget)
+        // The sealed tab session holds only the checked ID and visibility.
+        // Never grant the legacy add route permission for an existing list.
+        if (method === 'inspect') state.appendTarget = { id: result.id, private: result.private }
+        break
+      }
       case 'create': {
         check(
           typeof name === 'string' &&
@@ -471,6 +488,7 @@ export async function handleApi(req, env, api) {
           '未收到歌单编号，请先检查网易云音乐，避免重复创建',
         )
         state.target = Number(target)
+        delete state.appendTarget
         result = { id: target }
         break
       }

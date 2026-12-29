@@ -1,6 +1,6 @@
 # 扫码版维护说明
 
-前端发布在 [GitHub Pages](https://gnchuhuda.github.io/netease-expandplaylist/)，后端为独立的 `shiyin-playlist` Worker。浏览器只向构建时固定的 Worker 地址发起接口请求。两个服务分别更新，普通用户无需安装这些工具。
+网页发布在 [GitHub Pages](https://gnchuhuda.github.io/netease-expandplaylist/)。扫码和歌单操作由 Cloudflare 的 `shiyin-playlist` Worker 处理。正式版有两条访问线路，主线直连 Worker，备用线路通过同一 Cloudflare 账号下的 Pages 项目转给这个 Worker。两条线路共用后端，普通用户无需安装工具。
 
 ## 测试与构建
 
@@ -13,12 +13,12 @@ npm run build:worker
 npm run build:pages
 ```
 
-- `web/` 是扫码版源码，`web/endpoint.mjs` 仅包含公开地址。请用构建结果发布，源模板的网络策略默认禁止连接。
+- `web/` 是扫码版源码，`web/endpoint.mjs` 仅包含公开地址，源码的 `BACKUP_ORIGIN` 为空。正式构建会在 `dist/pages/endpoint.mjs` 和首页的 `connect-src` 中同时写入两条线路。请用构建结果发布，源模板的网络策略默认禁止连接。
 - `docs/` 用于本机版和离线版。构建时只复制白名单内的静态文件到 `dist/pages/` 和 `dist/pages/offline/`。
 - 顶栏的手写提示使用 [LXGW WenKai TC](https://github.com/google/fonts/tree/main/ofl/lxgwwenkaitc) 的 700 字重本地字体子集，仅含提示语用字。改文案时请一并更新 `web/star-note.woff2`，发布时保留字体许可 `web/star-note-OFL.txt`。
 - 两个页面的「使用帮助」都在构建时从 `USER_GUIDE.md` 生成。修改章节名或顺序后，在 `scripts/guide.mjs` 同步目录，再运行测试与构建。两个下载按钮共用本站的 `shiyin-guide.pdf`。
 - 手册与 README 共用 `guide/readme/` 的示例截图。构建只复制 `scripts/guide.mjs` 列出的图片，两个版本都从本站读取。替换时请使用演示数据，核对尺寸、图注及放大效果，避免包含登录码或个人资料。
-- `worker/` 是服务端源码。不要将 Worker 的构建目录、配置文件、运行日志或调试记录发布到 Pages。
+- `worker/` 是后端源码，`edge/public/_worker.js` 是 Cloudflare Pages 备用入口。不要将这些文件、配置、运行日志或调试记录发布到 GitHub Pages。
 - GitHub Pages 选择从 `gh-pages` 分支根目录发布，保留 `.nojekyll`。只把 `dist/pages/` 内的文件提交到此分支。
 
 ### 更新图文手册 PDF
@@ -28,6 +28,8 @@ npm run build:pages
 运行 `npm run build:pages` 会将已核对的 PDF 复制到发布目录。普通网页构建及用户下载无需 Python。
 
 ## 更新后端
+
+从仓库根目录执行命令。已有所需授权时跳过登录。若还要部署 Cloudflare Pages 备用入口，登录时在下列权限后加上 `pages:write`。这些权限仅供维护者部署使用。
 
 ```sh
 npx wrangler login --scopes account:read user:read workers_scripts:write
@@ -40,14 +42,44 @@ npm run deploy:worker
 node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))" | npx wrangler secret put SESSION_KEY
 ```
 
-在另一个账号部署时，将 `web/endpoint.mjs` 中的地址改为自己刚部署的 Worker HTTPS 来源，不带路径或结尾斜杠。在 `worker/online.mjs` 中设置对应 Pages 来源，更新来源隔离测试，再构建发布两端。不要在 URL、前端配置、Git、截图或工单中包含秘密。
+在另一个账号部署时，将 `web/endpoint.mjs` 中的地址改为自己刚部署的 Worker HTTPS 来源，不带路径或结尾斜杠。在 `worker/online.mjs` 中设置对应的 GitHub Pages 来源，更新来源隔离测试，再构建发布两端。自建 Worker 的构建默认只启用自己的主线。不要在 URL、前端配置、Git、截图或工单中包含秘密。
+
+## 更新 Cloudflare Pages 备用入口
+
+1. 确认当前 Cloudflare 账号拥有已部署的 `shiyin-playlist` Worker 及目标 Pages 项目。项目不存在时，仅首次执行 `npx wrangler pages project create shiyin-connect --cwd edge --production-branch main --force`。仓库锁定版本的 `--force` 指定创建 Pages 项目。
+2. 核对 `edge/wrangler.jsonc`。生产环境通过 Service binding 将 `STUDIO` 绑定到同账号的 `shiyin-playlist`，预览环境的绑定列表为空。`edge/public/` 只应包含高级模式入口 `_worker.js`。密钥 `SESSION_KEY` 仅保留在主 Worker，备用入口无需配置或复制密钥。
+3. 从仓库根目录运行以下命令。Wrangler 通过 `--cwd edge` 读取备用入口的配置。核对部署后实际分配的生产域名是 `shiyin-connect.pages.dev`，再发布 GitHub Pages 网页。
+
+```sh
+npx wrangler pages deploy --cwd edge --project-name shiyin-connect --branch main
+```
+
+备用入口检查生产域名、HTTPS、`Origin`、接口路径以及 `POST` 和 `OPTIONS` 方法。含查询串、Cookie 或 Authorization 的请求会被拒绝。入口通过 `env.STUDIO.fetch(request)` 原样转发到内部服务，主 Worker 再次校验来源和会话。来源检查用于限制浏览器跨域访问，账号权限由主 Worker 根据会话及网易云返回结果判断。禁止向公网地址回退或记录请求内容。预览域名不能用来扫码。
+
+如需更换备用域名，先核实项目归属，再同步修改 `edge/wrangler.jsonc`、`edge/public/_worker.js`、`scripts/pages.mjs` 和 `web/ui.mjs` 的项目名、固定来源及对应测试。更换网页来源时，还要同步备用入口和主 Worker 的来源限制。不要通过网址参数、导入文件或浏览器存储指定线路。停用旧域名前，先从构建配置移除备用地址，重新发布网页，并保留对旧域名的控制，避免缓存的旧页面请求他人的服务。
+
+### 登录选线与连接故障
+
+正式版开始登录时并行请求两条线路的 `POST /api/session`，探测最长约 6.5 秒。每次使用独立的随机标签页标识和空 JSON 对象，不带账号、会话或浏览器 Cookie，也不调用网易云。先返回有效匿名结果的线路负责取码，另一条探测会被取消。这两条线路并不能保证在所有网络下可达，主 Worker 故障也会同时影响两条线路。
+
+只有第一次取码遇到网络故障或超时且二维码尚未显示时，网页才会尝试另一条线路一次。二维码显示后，扫码确认、歌单查询、写入和退出都固定使用选中的线路。会话与该入口来源及标签页标识绑定。中途断网可以重新做匿名检测，不能跨线路转送会话或自动重放写入。用户刷新二维码时会启动新的登录流程。
+
+### 歌单写入与权限
+
+| 接口 | 权限与检查 |
+| --- | --- |
+| `POST /api/create`、`POST /api/add` | 保留新建流程。`add` 只能向当前会话刚创建的目标添加歌曲，每批最多 100 首。 |
+| `POST /api/inspect` | 只读核对当前登录账号及其创建的普通歌单。返回目标编号、名称、可见范围和完整歌曲编号，并将目标编号和可见范围绑定到加密会话。 |
+| `POST /api/append` | 必须先核对目标，经用户确认后提交同一目标编号、`confirm: true` 和 1–100 个歌曲编号。每批重新核实账号、所有权、可见范围和完整曲目，仅追加缺少的歌曲，写后核对。 |
+
+红心、其他特殊歌单、收藏的他人歌单以及无法确认归属或曲目不全的目标均不可追加。导入续写文件不能授予写入权限。写入中断或结果不明时先检查网易云的实际结果，再核对目标并由用户确认补缺，避免重复创建或整批重发。
 
 ## 发布检查
 
-- 从 Pages 打开首页，确认二维码能显示并维持等待扫码状态。其他来源不应获得跨域许可。未登录的歌单读写必须返回 401。
-- 取码超时或连接中断时，浏览器用全新的随机标签页标识请求 `POST /api/session`，不发送当前登录会话，不调用网易云，也不使用第三方检测服务。连通仅代表这次请求成功。若同一电脑换网络后结果不同，优先排查到 Worker 域名的连通性。只收集提示文字，避免索要请求记录。
+- 从 GitHub Pages 打开首页，确认二维码能显示并维持等待扫码状态。分别检查两条线路的跨域预检及匿名会话响应。其他网页来源不应获得跨域许可。未登录的歌单读写必须返回 401。
+- 运行 `node --test tests/edge.test.mjs tests/route-choice.test.mjs tests/login-flow.test.mjs worker/*.test.mjs`，离线验证入口限制、选线、取消、超时、会话隔离和写入权限。连通仅代表本次探测成功，排查时只收集提示文字，避免索要二维码或请求记录。
 - 用测试账号验证「全部扩展」及「自选歌曲」。自选模式确认前核对勾选数量，确认后检查新歌单和原歌单。
-- 前后端都改动时，先发布兼容旧前端的 Worker，再发布网页。逐首查询和换批排序都用现有接口，无需调整服务端限额。每个标签页每 60 秒最多发起 84 次公开推荐查询。确认未登录的推荐接口均拒绝访问。
+- 前后端都改动时，先发布兼容旧前端的 Worker，再更新备用入口，最后发布网页。新增接口时同步检查 `worker/index.mjs`、`edge/public/_worker.js`、`web/ui.mjs` 三处接口白名单。每个标签页每 60 秒最多发起 84 次公开推荐查询。确认未登录的推荐接口均拒绝访问。
 - 选歌单并修改推荐条件，确认点「开始智能推荐」前没有为推荐发起原曲、候选或账号记录请求。开始时只读取勾选的记录，失败应留在设置页供用户重试或取消相应勾选。确认首批从全部首轮候选中过滤后再排序，候选不足不放宽条件。
 - 用模拟数据检查首批和评估各使用最多 12 首代表曲。首次换批前查完所有可读原曲，同名异 ID 分别查，空列表也计入进度。后台只可读取相似歌曲、相关公开歌单及其中的公开曲目、歌手热门作品。检查预查不读取账号偏好、不延长登录时间，与筛选、评估和创建歌单互不干扰。
 - 后台只准备最新已看批次之后的一批。验证「暂停预查」「继续预查」、提前点「换一批」复用正在进行的请求，以及条件不变时「下一批已备好」后点击直接切换。普通勾选不触发重算。

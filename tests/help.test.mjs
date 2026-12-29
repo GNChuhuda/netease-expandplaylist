@@ -51,6 +51,19 @@ for (const offline of [false, true]) {
     assert.equal(chapters[jump.dataset.topic], fusion)
     for (const action of ['合并去重', '取交集', '取差集', '混合推荐', '加权推荐'])
       assert.ok(fusion.textContent.includes(action))
+    for (const [title, controls] of [
+      ['歌单分析', ['查询关联曲风', '查询专辑完整度', '保存报告图片']],
+      ['选歌草稿', ['保存选歌草稿', '导入选歌草稿', '恢复草稿', '账号过滤默认关闭']],
+      ['创建与备份', ['确认创建', '下载续写文件', '不能用于续写']],
+      ['追加与续写', ['追加到已有歌单', '核对曲目', '核对续写', '导入续写文件', '确认追加']],
+    ]) {
+      const jump = [...document.querySelectorAll('#guidePage .guide-ref')].find(link => link.textContent === title)
+      const chapter = chapters[jump.dataset.topic]
+      assert.equal(chapter.querySelector('h3').textContent, title)
+      for (const label of controls) assert.ok(chapter.textContent.includes(label))
+    }
+    assert.match(guide, /workers\.dev 和 pages\.dev/)
+    assert.doesNotMatch(guide, /原歌单始终保留|原歌单不会改变/)
     for (const topic of ['哪些伴奏会被跳过', '怎样按专辑选歌', '怎样选择推荐模式', '深度搜索', '沧海遗珠'])
       assert.ok(guide.includes(topic))
     const download = document.querySelector('#userGuide a.guide-download[download]')
