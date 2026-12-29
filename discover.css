@@ -121,6 +121,14 @@
 }
 .rec-tools {
   padding: 12px 0 8px;
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.rec-actions {
+  display: flex;
+  gap: 16px;
+  margin-left: auto;
+  white-space: nowrap;
 }
 #recTabs {
   margin: 0;
@@ -129,6 +137,36 @@
 #recBulk {
   gap: 4px 14px;
   flex-wrap: wrap;
+}
+#batchNav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  margin-left: auto;
+}
+#batchNav button {
+  white-space: nowrap;
+  gap: 3px;
+}
+#prevBatch .icon { transform: rotate(90deg); }
+#nextBatch:not([aria-describedby]) .icon { transform: rotate(-90deg); }
+#batchPosition {
+  color: var(--ink);
+  background: #f4f4f6;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+#batchNav #latestBatch {
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+#batchNav #latestBatch:hover {
+  color: var(--active);
 }
 #prefetchBox {
   margin-top: 12px;
@@ -262,8 +300,16 @@
   .rec-controls { padding: 15px; }
   .rec-checks { gap: 8px 14px; }
   #recTabs { gap: 12px; }
-  #recTabs button, .rec-table { font-size: 13px; }
+  #recTabs button, .rec-actions button, .rec-table { font-size: 13px; }
+  .rec-actions { gap: 10px; }
   #recBulk { gap: 3px 9px; }
+  #batchNav {
+    flex: 1 0 100%;
+    justify-content: space-between;
+    column-gap: 5px;
+    border-top: 1px solid var(--line);
+  }
+  #batchPosition { padding: 3px 6px; }
   .rec-table th, .rec-table td { padding: 8px 4px; }
   #pickList.rec-list .badge { padding: 0; }
 }
@@ -271,9 +317,9 @@
   #pickList.rec-list .badge { display: none; }
   .rec-options { grid-template-columns: 1fr 1fr; gap: 4px; }
   .rec-options label { font-size: 13px; gap: 5px; }
-  #modes .icon, #recTotal { display: none; }
+  #modes .icon, .rec-actions .icon { display: none; }
   #recBulk, .rec-line { flex-wrap: wrap; }
   #recLimit { padding: 4px; }
   #recMood { font-size: 12px; padding: 2px 6px; }
-  #nextBatch { margin-left: auto; }
+  #batchNav button { font-size: 13px; }
 }

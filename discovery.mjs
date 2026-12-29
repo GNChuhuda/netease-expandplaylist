@@ -1,5 +1,5 @@
 import { readOriginals, throwIfAborted, wait } from './expand.mjs'
-import { chooseSeeds, rankBatch } from './recommend.mjs'
+import { chooseSeeds, isExcluded, rankBatch } from './recommend.mjs'
 import { evaluateCase, splitAlbums } from './evaluation.mjs'
 
 const valid = id => Number.isSafeInteger(Number(id)) && Number(id) > 0
@@ -248,9 +248,13 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   // Pending edits affect the next recommendations, never the user's picks.
   let nextSettings
   let manual
+  // Archive only the ranked rows. The latest batch owns the continuation,
+  // seen IDs and prepared result, regardless of which page is being viewed.
+  const history = []
+  let position = 0
   let batch = []
+  let visible = []
   let loading = false
-  let number = 1
   let scan
   // Hold only one uncommitted batch. Public metadata survives local filter
   // edits, but its ranking must be recomputed after an edit.
@@ -371,24 +375,37 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     exclusions = nextSettings.exclusions
     nextSettings = undefined
   }
+  function showPage(index) {
+    position = index
+    const rows = history[position] ?? batch
+    visible = manual ? rows.filter(song => !isExcluded(song, manual)) : rows
+  }
+  function goToBatch(number) {
+    if (loading || this.filtering || !Number.isInteger(number) || number < 1 ||
+        number > history.length + 1 || number === position + 1) return false
+    showPage(number - 1)
+    return true
+  }
   function refresh(reset = false) {
     prepared = undefined
     if (reset) {
       commitSettings()
       seen.clear()
       displayed.clear()
-      number = 1
+      history.length = 0
     }
     batch = rank(seen).songs
-    return batch
+    showPage(history.length)
+    return visible
   }
   function advance(previous, result) {
     if (!result.songs.length) return false
     commitSettings()
-    if (batch.length || displayed.size) number++
+    if (batch.length || displayed.size) history.push(batch)
     seen = previous
     displayed.clear()
     batch = result.songs
+    showPage(history.length)
     return true
   }
   function past() {
@@ -413,15 +430,20 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     get settingsPending() { return !!nextSettings },
     setManual(songIds, artistIds) {
       manual = songIds.size || artistIds.size ? { songIds, artistIds } : undefined
-      refresh()
+      if (this.hasForward) {
+        // While browsing, hide explicit exclusions without refilling or
+        // reordering any saved batch, including the latest one.
+        prepared = undefined
+        showPage(position)
+      } else refresh()
     },
     setExclusions(next) {
       exclusions = next
       refresh()
     },
     get size() { return picked.size },
-    get batch() { return batch },
-    get sourceCount() { return new Set(batch.map(s => s.seedId)).size },
+    get batch() { return visible },
+    get sourceCount() { return new Set(visible.map(s => s.seedId)).size },
     get needsScan() { return !!data.checked && data.seedCount < data.originals.length },
     get canExplore() { return this.needsScan || !!pending.length || !!data.continuation || !!this.preparedCount },
     get preparedCount() { return prepared?.result.songs.length ?? null },
@@ -434,15 +456,20 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       nextSettings = manual = undefined
     },
     markDisplayed() {
+      if (this.hasForward) return
       // A rank computed before the first render is not a view. Remember only
       // the variants actually shown when filters or the batch size change.
-      for (const song of batch) displayed.set(Number(song.id), song.seedId)
+      for (const song of visible) displayed.set(Number(song.id), song.seedId)
     },
-    get number() { return number },
+    get number() { return position + 1 },
+    get latestNumber() { return history.length + 1 },
     get loading() { return loading },
-    get hasPrevious() { return seen.size > 0 },
+    get hasPrevious() { return position > 0 },
+    get hasForward() { return position < history.length },
+    goToBatch,
     refresh,
     next() {
+      if (this.hasForward) return this.goToBatch(this.number + 1)
       if (loading || scan || this.needsScan || this.filtering) return false
       stageSources()
       prepared ??= planBatch()
@@ -451,6 +478,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     async nextBatch({ api, signal, delay, onProgress }) {
       if (loading || this.filtering) return { changed: false, busy: true }
       throwIfAborted(signal)
+      if (this.hasForward) return { changed: this.goToBatch(this.number + 1), cached: true, failed: 0 }
       loading = true
       try {
         if (!prepared) await prepare({ api, signal, delay, onProgress }, true)
@@ -467,7 +495,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       if (!checked) {
         picked.delete(id)
       } else if (!picked.has(id)) {
-        const row = batch.find(item => Number(item.id) === id)
+        const row = visible.find(item => Number(item.id) === id)
         if (row) picked.set(id, row)
       }
     },
