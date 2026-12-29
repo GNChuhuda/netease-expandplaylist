@@ -1,7 +1,7 @@
 import { readOriginals, throwIfAborted, wait } from './expand.mjs'
 import { chooseSeeds, isExcluded, rankBatch } from './recommend.mjs'
 import { evaluateCase, splitAlbums } from './evaluation.mjs'
-import { needsBalance, summarizeBalance } from './balance.mjs'
+import { balancePreferences, needsBalance, summarizeBalance } from './balance.mjs'
 
 const valid = id => Number.isSafeInteger(Number(id)) && Number(id) > 0
 const artistIds = song => (song.artists || []).map(a => Number(a.id)).filter(valid)
@@ -243,6 +243,7 @@ export async function assessDiscovery({ data, source, ...options }) {
 
 export const defaultPreferences = Object.freeze({
   exploration: 50, excludeAlbums: true, onlyNewArtists: false, balanced: false, limit: 30,
+  recentPercent: null, lowPercent: null,
 })
 
 export function createDiscovery(data, { preferences, exclusions } = {}) {
@@ -305,7 +306,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     // page. Keep that metadata, but allow one more lookup under the new rules.
     const preferences = nextSettings?.preferences || options
     const needsMore = rows.length < preferences.limit || needsVariety(rows)
-      || (preferences.balanced && needsBalance(rows))
+      || (preferences.balanced && needsBalance(rows, preferences))
     if (staged.continuation && (!rows.length || (!staged.supplemented && needsMore))) {
       let extra
       try {
@@ -419,7 +420,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   }
   function advance(previous, result) {
     if (!result.songs.length) return false
-    if (batch.length || displayed.size) history.push({ songs: batch, balanced: options.balanced })
+    if (batch.length || displayed.size) history.push({ songs: batch, balance: balancePreferences(options) })
     commitSettings()
     seen = previous
     displayed.clear()
@@ -442,8 +443,8 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   refresh()
   return {
     options, data, picked, includeOriginals: false, filtering: false,
-    queueSettings(preferences, rules) {
-      nextSettings = { preferences: { ...options, ...preferences }, exclusions: rules }
+    queueSettings(preferences, rules = nextSettings ? nextSettings.exclusions : exclusions) {
+      nextSettings = { preferences: { ...(nextSettings?.preferences || options), ...preferences }, exclusions: rules }
       prepared = undefined
     },
     get settingsPending() { return !!nextSettings },
@@ -463,8 +464,11 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     get size() { return picked.size },
     pickedInBatch(number) { return pickCounts[number - 1] || 0 },
     get batch() { return visible },
+    get balancePreferences() {
+      return history[position] ? history[position].balance : balancePreferences(options)
+    },
     get balanceSummary() {
-      return (history[position]?.balanced ?? options.balanced) ? summarizeBalance(visible) : null
+      return this.balancePreferences ? summarizeBalance(visible) : null
     },
     get sourceCount() { return new Set(visible.map(s => s.seedId)).size },
     get needsScan() { return !!data.checked && data.seedCount < data.originals.length },

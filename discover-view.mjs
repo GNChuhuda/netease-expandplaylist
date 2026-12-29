@@ -7,12 +7,85 @@ import { $, api, closeDialog, cover, dialog, empty, escape, prefetchCatalog, toa
 const percent = n => (n * 100).toFixed(1) + '%'
 const labels = { heard: '听过的歌', artists: '听过的歌手', likes: '红心歌曲', albums: '收藏专辑' }
 const switches = ['excludeAlbums', 'onlyNewArtists', 'balanced']
+const axes = [
+  { key: 'recentPercent', name: '年代', left: '老歌', right: '新歌' },
+  { key: 'lowPercent', name: '热度', left: '热门', right: '低热度' },
+]
 
-function readPreferences() {
+function readPreferences(ratios) {
   return {
     exploration: Number($('exploration').value), limit: Number($('recLimit').value),
     ...Object.fromEntries(switches.map(key => [key, $(key).checked])),
+    ...ratios.values,
   }
+}
+
+function ratioLabels({ left, right }, value) {
+  return value == null ? [left, right] : [left + ' ' + (100 - value) + '%', right + ' ' + value + '%']
+}
+
+function setupRatios(defaults) {
+  const mode = $('balanced')
+  const panel = $('balanceTargets')
+  const reset = $('resetRatios')
+  const values = {}
+  const controls = {
+    values,
+    lock(busy) {
+      for (const { key } of axes) $(key).disabled = busy
+      reset.disabled = busy || axes.every(({ key }) => values[key] == null)
+    },
+  }
+  function showPanel() {
+    panel.hidden = !mode.checked
+    $('balanceHint').hidden = mode.checked
+  }
+  function paint(axis, value) {
+    const { key } = axis
+    const labels = ratioLabels(axis, value)
+    $(key + 'Left').textContent = labels[0]
+    $(key + 'Right').textContent = labels[1]
+    $(key + 'Auto').hidden = value != null
+    $(key).setAttribute('aria-valuetext', value == null ? '自动，按回车设为各半' : labels.join('，'))
+  }
+  function restore(settings) {
+    for (const axis of axes) {
+      const { key } = axis
+      values[key] = settings[key] ?? null
+      $(key).value = String(values[key] ?? 50)
+      paint(axis, values[key])
+    }
+    controls.lock(false)
+  }
+  mode.addEventListener('change', showPanel)
+  showPanel()
+  restore(defaults)
+  for (const axis of axes) {
+    const { key } = axis
+    const slider = $(key)
+    function commit() {
+      const value = Number(slider.value)
+      if (slider.disabled || value === values[key]) return
+      values[key] = value
+      paint(axis, value)
+      reset.disabled = false
+      controls.onchange?.()
+    }
+    // Dragging only previews. A centered click in auto mode has no native change.
+    slider.oninput = () => paint(axis, Number(slider.value))
+    slider.onchange = slider.onclick = commit
+    slider.onkeydown = e => {
+      if (e.key === 'Enter' && values[key] == null) {
+        e.preventDefault()
+        commit()
+      }
+    }
+  }
+  reset.onclick = () => {
+    restore({})
+    controls.onchange?.()
+  }
+  return controls
 }
 
 function progress({ stage, done, total, label }) {
@@ -112,9 +185,27 @@ export async function openDiscovery(options) {
       <div class="rec-checks">
         <label><input type="checkbox" id="excludeAlbums" />跳过原专辑</label>
         <label><input type="checkbox" id="onlyNewArtists" />只看原歌单外的歌手</label>
-        <label><input type="checkbox" id="balanced" aria-describedby="balanceHint" />均衡发现</label>
+        <label><input type="checkbox" id="balanced" aria-controls="balanceTargets" aria-describedby="balanceHint" />均衡发现</label>
       </div>
       <p class="rec-note" id="balanceHint">均衡发现尽量兼顾新老歌和不同热度，曲风参考原曲与公开歌单标签。</p>
+      <section id="balanceTargets" hidden aria-labelledby="ratioHeading">
+        <div class="rec-line">
+          <strong id="ratioHeading">目标比例</strong>
+          <button type="button" id="resetRatios">恢复自动</button>
+        </div>
+        <div class="balance-sliders">
+          ${axes.map(({ key, name, left, right }) => `
+            <div>
+              <div class="rec-line" aria-hidden="true">
+                <span id="${key}Left"></span><span id="${key}Auto" class="ratio-auto">自动</span>
+                <span id="${key}Right"></span>
+              </div>
+              <input type="range" id="${key}" min="0" max="100" step="5" value="50" autocomplete="off"
+                aria-label="${name}目标比例，左侧${left}，右侧${right}" aria-describedby="ratioHint" />
+            </div>`).join('')}
+        </div>
+        <p class="rec-note" id="ratioHint">点滑块正中设为各半。低热度仅作小众参考。尽量按目标搭配，候选不足时用中间档或资料不全的歌曲补位。</p>
+      </section>
       <p class="rec-note" id="recPolicy">${saved ? '将接着上次的进度推荐，请重新选择账号过滤条件。' : '先筛选候选歌曲，再按你的偏好排序。开始后也可以调整条件。'}</p>
       <div id="prefetchBox" hidden>
         <div class="rec-line">
@@ -157,6 +248,7 @@ export async function openDiscovery(options) {
   range.value = defaults.exploration
   limit.value = String(defaults.limit)
   for (const key of switches) $(key).checked = !!defaults[key]
+  const ratios = setupRatios(defaults)
   for (const control of controls) control.checked = false
   function mood() {
     const label = range.value < 35 ? '熟悉' : range.value > 65 ? '探索' : '适中'
@@ -173,12 +265,13 @@ export async function openDiscovery(options) {
   function busy(value) {
     start.hidden = start.disabled = value
     loading.hidden = !value
+    ratios.lock(value)
     for (const control of [...controls, range, limit, ...switches.map($)])
       control.disabled = value
   }
   start.onclick = async () => {
     if (attempt || signal.aborted) return
-    const preferences = readPreferences()
+    const preferences = readPreferences(ratios)
     const requested = controls.filter(el => el.checked).map(el => el.dataset.exclude)
     const filters = createFilterState()
     attempt = new AbortController()
@@ -227,12 +320,12 @@ export async function openDiscovery(options) {
     }
     signal.removeEventListener('abort', cancel)
     $('discoverySetup').remove()
-    showRecommendations(options, filters)
+    showRecommendations(options, filters, ratios)
     $('recBulk').scrollIntoView({ block: 'nearest' })
   }
 }
 
-function showRecommendations({ cache, signal, expired, source, changed }, filters) {
+function showRecommendations({ cache, signal, expired, source, changed }, filters, ratios) {
   const state = cache.discovery
   const { data, options: prefs, picked } = state
   const warnings = []
@@ -285,6 +378,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     </div>
     <details id="balanceStats" hidden>
       <summary><strong>均衡发现</strong><span id="balanceYears"></span><span id="balanceHeat"></span></summary>
+      <p id="batchTargets"></p>
       <p class="rec-note">老歌的发行年份距今至少 10 年，新歌在今年或前两个自然年发行。网易云热度 90–100 算热门，1–50 算低热度。低热度不一定是小众歌曲。</p>
       <p class="rec-note">实际比例随候选而变。年代和热度分开统计，同一首歌可同时计入两项。中间档或资料不详的项目不计入对应数量。<span id="balanceMissing"></span></p>
     </details>
@@ -451,6 +545,9 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     $('balanceStats').hidden = !counts?.total
     if (!counts?.total) return
     const { total, old, recent, hot, low, unknownYear, unknownHeat } = counts
+    const goals = state.balancePreferences
+    $('batchTargets').textContent = '本批目标 · ' + axes.map(axis => goals[axis.key] == null
+      ? axis.name + '自动' : ratioLabels(axis, goals[axis.key]).join(' / ')).join(' · ')
     $('balanceYears').textContent = unknownYear === total ? '发行年未知' : '老歌 ' + old + ' · 新歌 ' + recent
     $('balanceHeat').textContent = unknownHeat === total ? '热度未知' : '热门 ' + hot + ' · 低热度 ' + low
     $('balanceMissing').textContent = unknownYear || unknownHeat
@@ -503,7 +600,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     return state.batch.length > 0 || state.canExplore || state.settingsPending
   }
   function queueSettings() {
-    state.queueSettings(readPreferences(), filters.exclusions())
+    state.queueSettings(readPreferences(ratios), filters.exclusions())
     showPolicy()
     notice.textContent = ''
     syncNavigation()
@@ -531,6 +628,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const status = $('recCoverage')
   function lockControls() {
     const busy = state.filtering || !!refill
+    ratios.lock(busy)
     syncNavigation()
     for (const control of [...controls, range, limit, ...switches.map($),
       $('firstBatch'), $('clearManual'), $('evaluate'), $('showPicked'), $('showBatch')]) control.disabled = busy
@@ -715,6 +813,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     }
   }
   $('firstBatch').onclick = firstBatch
+  ratios.onchange = queueSettings
   for (const control of [range, limit, ...switches.map($)])
     control.onchange = queueSettings
   showPolicy()
