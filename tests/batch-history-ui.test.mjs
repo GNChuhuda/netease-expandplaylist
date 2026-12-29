@@ -35,8 +35,8 @@ async function openHistory(t) {
   })
   const rows = () => [...byId('pickList').querySelectorAll('strong')].map(el => el.textContent)
   const box = i => byId('pickList').querySelectorAll('input')[i]
-  function pick(i) {
-    box(i).checked = true
+  function pick(i, checked = true) {
+    box(i).checked = checked
     box(i).dispatchEvent(new Event('change', { bubbles: true }))
   }
   async function ready(count) {
@@ -129,15 +129,20 @@ test('逐批回看与补选不消耗预加载，筛选只改新批，重排清�
   assert.deepEqual(rows(), picked)
 })
 
-test('批次选择器只列已看批次，直接跳转补选保留预加载，重排后重置', async t => {
+test('批次选择器逐批统计已选，跳转补选保留预加载，重排后按新批次计数', async t => {
   const { byId, rows, box, pick, ready, calls, state } = await openHistory(t)
   const menu = byId('batchJump')
+  let counts = {}
+  function checkCounts(total) {
+    assert.deepEqual([...menu.options].map(el => [el.value, el.textContent]),
+      Array.from({ length: total }, (_, i) =>
+        [String(i + 1), '第 ' + (i + 1) + ' 批（已选 ' + (counts[i + 1] || 0) + ' 首）']))
+  }
   function position(current, total) {
     assert.equal(byId('batchPosition').textContent, current + ' / ' + total)
     assert.equal(menu.value, String(current))
     assert.equal(menu.disabled, total === 1)
-    assert.deepEqual([...menu.options].map(el => [el.value, el.textContent]),
-      Array.from({ length: total }, (_, i) => [String(i + 1), '第 ' + (i + 1) + ' 批']))
+    checkCounts(total)
   }
   position(1, 1)
   const history = [rows()]
@@ -158,6 +163,8 @@ test('批次选择器只列已看批次，直接跳转补选保留预加载，�
     assert.equal(calls.length, requests)
   }
   pick(4)
+  counts[10] = 1
+  position(10, 10)
   // An unavailable batch must not advance or consume the prepared songs.
   menu.value = '11'
   menu.dispatchEvent(new Event('change', { bubbles: true }))
@@ -165,15 +172,31 @@ test('批次选择器只列已看批次，直接跳转补选保留预加载，�
   assert.deepEqual(rows(), history[9])
   assert.equal(state.preparedCount, 10)
   await jump(3)
-  pick(1)
-  byId('showPicked').click()
-  assert.ok(menu.disabled)
-  assert.deepEqual(rows(), [history[9][4], history[2][1]])
-  byId('showBatch').click()
-  position(3, 10)
+  for (const checked of [true, false]) {
+    byId('recAll').checked = checked
+    byId('recAll').dispatchEvent(new Event('change', { bubbles: true }))
+    counts[3] = checked ? 10 : 0
+    position(3, 10)
+  }
+  for (let i = 0; i < 5; i++) {
+    pick(i)
+    counts[3] = i + 1
+    position(3, 10)
+  }
   await jump(10)
   assert.ok(box(4).hasAttribute('checked'))
+  byId('showPicked').click()
+  assert.ok(menu.disabled)
+  assert.deepEqual(rows(), [history[9][4], ...history[2].slice(0, 5)])
+  pick(1, false)
+  counts[3] = 4
+  checkCounts(10)
+  const picked = [history[9][4], ...history[2].slice(1, 5)]
+  assert.deepEqual(rows(), picked)
+  byId('showBatch').click()
+  position(10, 10)
   await jump(3)
+  assert.ok(!box(0).hasAttribute('checked'))
   assert.ok(box(1).hasAttribute('checked'))
   byId('latestBatch').click()
   position(10, 10)
@@ -183,8 +206,21 @@ test('批次选择器只列已看批次，直接跳转补选保留预加载，�
   position(11, 11)
   assert.equal(new Set([...history.flat(), ...rows()]).size, 110)
   assert.equal(calls.length, requests)
+  // Four picks from batch 3 now belong to batch 1. The batch 10 pick
+  // remains selected but has not appeared in this round yet.
+  byId('recLimit').value = '30'
+  byId('recLimit').onchange()
   byId('firstBatch').click()
+  counts = { 1: 4 }
   position(1, 1)
+  assert.deepEqual(rows().filter(title => picked.includes(title)), picked.slice(1))
   byId('showPicked').click()
-  assert.deepEqual(rows(), [history[9][4], history[2][1]])
+  assert.deepEqual(rows(), picked)
+  byId('showBatch').click()
+  for (let n = 2; n <= 4; n++) {
+    await byId('nextBatch').onclick()
+    if (n === 4) counts[4] = 1
+    position(n, n)
+  }
+  assert.ok(rows().includes(picked[0]))
 })

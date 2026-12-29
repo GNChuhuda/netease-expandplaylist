@@ -75,6 +75,29 @@ test('回看无需读取候选或再次排序，前进复用原批次，空结�
   assert.equal(state.batch, second)
 })
 
+test('同一首歌只计一次，手动隐藏仍计入原批，取消后不误减当前批', async () => {
+  const { state } = picker()
+  state.includeOriginals = true
+  state.markDisplayed()
+  const first = state.batch[0]
+  state.toggle(first, true)
+  state.toggle(first, true)
+  state.setManual(new Set([first.id]), new Set())
+  state.markDisplayed()
+  assert.ok(!ids(state.batch).includes(first.id))
+  assert.equal(state.pickedInBatch(1), 1)
+  await state.nextBatch(local)
+  state.markDisplayed()
+  state.toggle(state.batch[0], true)
+  const counts = () => [state.pickedInBatch(1), state.pickedInBatch(2)]
+  assert.deepEqual(counts(), [1, 1])
+  state.toggle(first, false)
+  state.toggle(first, false)
+  assert.deepEqual(counts(), [0, 1])
+  assert.equal(state.selectedResult().originalCount, 1)
+  assert.equal(state.selectedResult().addedCount, 1)
+})
+
 test('回看时手动排除立即隐藏对应歌曲，清除后恢复已看顺序，保留补选', async () => {
   const { state, readCount } = picker()
   await state.nextBatch(local)
@@ -83,7 +106,9 @@ test('回看时手动排除立即隐藏对应歌曲，清除后恢复已看顺�
   state.toggle(state.batch[0], true)
   state.setManual(new Set([10]), new Set([13]))
   assert.deepEqual(ids(state.batch), [11])
+  assert.equal(state.pickedInBatch(1), 1)
   state.goToBatch(2)
+  assert.equal(state.pickedInBatch(2), 0)
   assert.deepEqual(ids(state.batch), [12])
   state.goToBatch(1)
   state.setManual(new Set(), new Set())
