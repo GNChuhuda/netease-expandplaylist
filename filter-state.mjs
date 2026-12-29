@@ -94,7 +94,13 @@ export function createFilterState() {
     }
     for (const key of enabled) {
       const { scope, field } = filters.get(key)
-      for (const id of records.get(scope)[field]) result[field].add(id)
+      const record = records.get(scope)
+      for (const id of record[field]) result[field].add(id)
+      // A listening record may identify the song but omit some or all credits.
+      if (key === 'artists') {
+        result.listeningIds = new Set(record.songIds)
+        for (const id of record.songIds) result.songIds.add(id)
+      }
     }
     return result
   }

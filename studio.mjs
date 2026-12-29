@@ -159,7 +159,8 @@ function updatePreview() {
   const selection = activeSelection()
   const count = selection?.size || 0
   const picking = custom && !$('picker').hidden
-  $('preview').disabled = loading || !selected?.count || (custom && (!picking || !count || !!selection?.filtering))
+  $('preview').disabled = loading || !selected?.count ||
+    (custom && (!picking || !count || !!selection?.filtering || !!selection?.loading))
   $('previewLabel').textContent = mode === 'discover' ? '预览推荐歌单' : custom ? '预览已选歌曲' : '预览扩展结果'
   $('toSettings').hidden = !selected || (custom && (!picking || !count))
   $('mobileLabel').textContent = custom ? '已选 ' + count + ' 首 · 扩展设置' : '扩展设置'
