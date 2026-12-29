@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { setImmediate as flush } from 'node:timers/promises'
 import { parseHTML } from 'linkedom'
 
-test('整单换批显示进度，取消后续查，到达每分钟 84 次时自动等待，完成后复用结果', async t => {
+test('首批后自动预查，可暂停续查，换批接管进度，取消后续查并遵守每分钟上限', async t => {
   const html = await readFile(new URL('../web/index.html', import.meta.url), 'utf8')
   const { window, document } = parseHTML(html)
   const byId = id => document.getElementById(id)
@@ -58,12 +58,30 @@ test('整单换批显示进度，取消后续查，到达每分钟 84 次时自�
   assert.equal(first.length, 30)
   assert.equal(similar().length, 12)
   assert.match(byId('pickInfo').textContent, /相似歌曲已查 12 \/ 100 首原曲/)
+  const background = byId('prefetchProgress')
+  const pause = byId('prefetchToggle')
+  await advanceUntil(() => background.value === 14)
+  assert.ok(!byId('prefetchBox').hidden && !next.disabled && !byId('evaluate').disabled)
+  assert.ok(!byId('recLimit').disabled && !byId('recAll').disabled)
+  assert.ok(!byId('recFilters').querySelector('[data-exclude]').disabled)
+  assert.equal(pause.textContent, '暂停预查')
+  pause.click()
+  await flush()
+  assert.equal(pause.textContent, '继续预查')
+  assert.match(byId('prefetchStatus').textContent, /预查已暂停/)
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(similar().length, 14)
+  pause.click()
+  await advanceUntil(() => background.value === 15)
+  assert.deepEqual(titles(), first)
   const pick = byId('pickList').querySelector('input')
   pick.checked = true
   pick.dispatchEvent(new window.Event('change', { bubbles: true }))
 
   next.click()
   await advanceUntil(() => scan.value === 16)
+  assert.ok(byId('prefetchBox').hidden)
   assert.equal(scan.max, 100)
   assert.ok(!scan.hidden && !stop.hidden && next.disabled)
   assert.match(notice.textContent, /逐首查找相似歌曲 · 16 \/ 100 首原曲/)
@@ -71,6 +89,8 @@ test('整单换批显示进度，取消后续查，到达每分钟 84 次时自�
   await flush()
   assert.match(notice.textContent, /已取消查找.*已查 16 \/ 100 首.*续查/)
   assert.ok(scan.hidden && stop.hidden && !next.disabled)
+  assert.equal(pause.textContent, '继续预查')
+  assert.ok(!byId('prefetchBox').hidden)
   assert.deepEqual(titles(), first)
   assert.ok(pick.checked)
   assert.equal(byId('showPicked').textContent, '已选 1')

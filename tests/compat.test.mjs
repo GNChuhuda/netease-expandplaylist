@@ -69,3 +69,120 @@ test('旧式取消信号仍能在分析前和分析中终止请求', async () =>
     async api() { signal.aborted = true },
   }), { name: 'AbortError' })
 })
+
+// Resolve replies in either order to exercise the real tab/envelope handling
+// without a network request, login, or playlist write.
+async function signedInTab(t) {
+  const ui = await browser(t)
+  const activity = []
+  const calls = []
+  document.dispatchEvent = event => activity.push(event.type)
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    const response = Promise.withResolvers()
+    calls.push({
+      method: new URL(url).pathname.slice(5), options,
+      reply(value, token, status = 200) {
+        response.resolve(Response.json(value, { status, headers: { 'X-Studio-Session': token } }))
+      },
+    })
+    return response.promise
+  })
+  ui.setApiAccount({ id: 11 })
+  const start = ui.api('playlists')
+  calls[0].reply({ playlists: [] }, 'initial')
+  await start
+  assert.deepEqual(activity, ['session-request'])
+  return { ...ui, calls, activity }
+}
+
+for (const startFirst of [true, false]) {
+  for (const replyFirst of [true, false]) {
+    test('后台预查' + (startFirst ? '先发' : '后发') + (replyFirst ? '先回' : '后回') +
+      '，不覆盖创建、写入或过滤会话，不延长闲置时间', async t => {
+      const { api, prefetchSimilar, calls, activity } = await signedInTab(t)
+      let current = 'initial'
+      for (const [method, body, result] of [
+        ['create', { name: '示例', privacy: 10 }, { id: 99 }],
+        ['add', { id: 99, ids: [12] }, {}],
+        ['exclusions', { scope: 'listening' }, { songIds: [12] }],
+      ]) {
+        const before = calls.length
+        const events = activity.length
+        const background = () => prefetchSimilar('similar', { id: 37 }, new AbortController().signal)
+        let pre
+        if (startFirst) pre = background()
+        const user = api(method, body)
+        if (!startFirst) pre = background()
+        const requests = calls.slice(before)
+        assert.equal(requests.length, 2)
+        const scan = requests.find(r => r.method === 'similar')
+        const action = requests.find(r => r.method === method)
+        assert.deepEqual(JSON.parse(scan.options.body), { id: 37 })
+        assert.equal(scan.options.credentials, 'omit')
+        assert.equal(scan.options.cache, 'no-store')
+        for (const r of [scan, action]) {
+          assert.equal(r.options.headers['X-Studio-Session'], current)
+          assert.equal(r.options.headers['X-Studio-User'], '11')
+          assert.equal(r.options.headers['X-Studio-Tab'], calls[0].options.headers['X-Studio-Tab'])
+        }
+        const songs = { songs: [{ id: 38 }] }
+        const finishScan = async () => {
+          scan.reply(songs, 'stale-background')
+          assert.deepEqual(await pre, songs)
+        }
+        if (replyFirst) {
+          await finishScan()
+          assert.equal(activity.length, events)
+        }
+        current = 'after-' + method
+        action.reply(result, current)
+        assert.deepEqual(await user, result)
+        if (!replyFirst) await finishScan()
+        assert.equal(activity.length, events + 1)
+      }
+      const check = api('playlists')
+      assert.equal(calls.at(-1).options.headers['X-Studio-Session'], current)
+      calls.at(-1).reply({ playlists: [] }, 'done')
+      await check
+    })
+  }
+}
+
+test('后台入口只允许查询相似歌曲，错误回包无权清空前台会话', async t => {
+  const { api, prefetchSimilar, calls, activity } = await signedInTab(t)
+  for (const method of ['exclusions', 'tracks', 'popular', 'create', 'add', 'logout', 'session', 'qr']) {
+    const blocked = prefetchSimilar(method, {}, new AbortController().signal)
+    assert.equal(calls.length, 1)
+    await assert.rejects(blocked)
+  }
+  for (const status of [401, 409, 429]) {
+    const query = prefetchSimilar('similar', { id: 37 }, new AbortController().signal)
+    calls.at(-1).reply({ message: '不可用' }, 'clear', status)
+    await assert.rejects(query, { status })
+  }
+  assert.deepEqual(activity, ['session-request'])
+  const check = api('playlists')
+  assert.equal(calls.at(-1).options.headers['X-Studio-Session'], 'initial')
+  calls.at(-1).reply({ playlists: [] }, 'ok')
+  await check
+})
+
+test('退出重登后，旧后台查询迟到返回也不会进入新账号', async t => {
+  const { api, prefetchSimilar, calls, activity, setApiAccount } = await signedInTab(t)
+  const old = prefetchSimilar('similar', { id: 37 }, new AbortController().signal)
+  const scan = calls.at(-1)
+  setApiAccount(null)
+  setApiAccount({ id: 22 })
+  const login = api('playlists')
+  calls.at(-1).reply({ playlists: [] }, 'new-account')
+  await login
+  scan.reply({ songs: [{ id: 38 }] }, 'old-account')
+  await assert.rejects(old, { name: 'AbortError' })
+  assert.equal(activity.length, 2)
+  const check = api('playlists')
+  assert.equal(calls.at(-1).options.headers['X-Studio-Session'], 'new-account')
+  assert.equal(calls.at(-1).options.headers['X-Studio-User'], '22')
+  assert.notEqual(calls.at(-1).options.headers['X-Studio-Tab'], scan.options.headers['X-Studio-Tab'])
+  calls.at(-1).reply({ playlists: [] }, 'ok')
+  await check
+})
