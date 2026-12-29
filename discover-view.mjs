@@ -247,7 +247,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     policy.textContent = state.settingsPending
       ? '新条件将在下一批生效。本批保持不变，换批后已选歌曲也会保留。'
       : state.hasPrevious
-      ? '点批次数字可跳到任意已看批次补选。回看时，后台会继续准备新推荐。'
+      ? '点批次数字可查看每批已选数量，跳回漏选的批次补选。'
       : '挑歌时自动准备下一批。筛选只影响推荐，已选歌曲会保留。首次换批会等所有原曲查完。'
   }
   $('recScope').textContent = '勾选才通过拾音云端查询对应记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。'
@@ -396,12 +396,11 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     for (let n = batchJump.childElementCount + 1; n <= latest; n++) {
       const option = document.createElement('option')
       option.value = String(n)
-      option.textContent = '第 ' + n + ' 批'
       batchJump.append(option)
     }
     batchJump.disabled = busy || selectedOnly || latest === 1
     batchJump.value = String(state.number)
-    batchJump.title = latest === 1 ? '目前只看过第一批' : '选择已看批次，直接跳转'
+    batchJump.title = latest === 1 ? '目前只看过第一批' : '查看每批已选数量，选择批次跳转'
     batchJump.setAttribute('aria-label', '跳转到已看批次，已看至第 ' + latest + ' 批')
     $('batchPosition').textContent = state.number + ' / ' + latest
   }
@@ -426,6 +425,12 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   function update() {
     const rows = shown()
     const count = rows.filter(song => picked.has(Number(song.id))).length
+    // Selection can also change from the cross-batch “已选” tab.
+    for (const option of batchJump.options) {
+      const n = Number(option.value)
+      const label = '第 ' + n + ' 批（已选 ' + state.pickedInBatch(n) + ' 首）'
+      if (option.textContent !== label) option.textContent = label
+    }
     all.checked = count > 0 && count === rows.length
     all.indeterminate = count > 0 && count < rows.length
     all.disabled = !rows.length

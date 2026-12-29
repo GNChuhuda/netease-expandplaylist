@@ -241,6 +241,10 @@ export const defaultPreferences = Object.freeze({
 
 export function createDiscovery(data, { preferences, exclusions } = {}) {
   const picked = new Map()
+  // A pick belongs to its original batch even if a manual exclusion later
+  // hides that row. Unchecking from the selected list uses the same batch.
+  const pickedAt = new Map()
+  const pickCounts = []
   const pending = []
   let seen = new Map()
   const displayed = new Map()
@@ -375,6 +379,11 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     exclusions = nextSettings.exclusions
     nextSettings = undefined
   }
+  function countPick(id) {
+    if (pickedAt.has(id)) return
+    pickedAt.set(id, position)
+    pickCounts[position] = (pickCounts[position] || 0) + 1
+  }
   function showPage(index) {
     position = index
     const rows = history[position] ?? batch
@@ -393,6 +402,8 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       seen.clear()
       displayed.clear()
       history.length = 0
+      pickedAt.clear()
+      pickCounts.length = 0
     }
     batch = rank(seen).songs
     showPage(history.length)
@@ -442,6 +453,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       refresh()
     },
     get size() { return picked.size },
+    pickedInBatch(number) { return pickCounts[number - 1] || 0 },
     get batch() { return visible },
     get sourceCount() { return new Set(visible.map(s => s.seedId)).size },
     get needsScan() { return !!data.checked && data.seedCount < data.originals.length },
@@ -459,7 +471,13 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       if (this.hasForward) return
       // A rank computed before the first render is not a view. Remember only
       // the variants actually shown when filters or the batch size change.
-      for (const song of visible) displayed.set(Number(song.id), song.seedId)
+      for (const song of visible) {
+        const id = Number(song.id)
+        displayed.set(id, song.seedId)
+        // After a reset, attribute retained picks only when they are shown
+        // again, never to a batch still being prepared in the background.
+        if (picked.has(id)) countPick(id)
+      }
     },
     get number() { return position + 1 },
     get latestNumber() { return history.length + 1 },
@@ -494,9 +512,17 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       const id = Number(song.id)
       if (!checked) {
         picked.delete(id)
+        const index = pickedAt.get(id)
+        if (index !== undefined) {
+          pickedAt.delete(id)
+          pickCounts[index]--
+        }
       } else if (!picked.has(id)) {
         const row = visible.find(item => Number(item.id) === id)
-        if (row) picked.set(id, row)
+        if (row) {
+          picked.set(id, row)
+          countPick(id)
+        }
       }
     },
     selectedResult() {
