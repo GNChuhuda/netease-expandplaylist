@@ -11,7 +11,7 @@ const symbols = ['disc', 'qr', 'albums', 'list', 'sparkles', 'download', 'grid',
 
 // Only these public README illustrations may be embedded or copied into Pages.
 export const guideImages = [
-  ['choose', 1650, 1173], ['pick', 1650, 881],
+  ['choose', 1650, 1173], ['extra', 1650, 291], ['pick', 1650, 881],
   ['discover', 1109, 1047], ['preview', 945, 966],
 ].map(([name, width, height]) => ({
   source: 'guide/readme/' + name + '.png', file: 'guide-' + name + '.png', width, height,
@@ -93,7 +93,7 @@ export function withGuide(template, markdown, offline = false) {
       <header>
         <h2 id="guideTitle">${icon('help')}使用帮助</h2>
         <a class="guide-download" href="${base}shiyin-guide.pdf" download="拾音网页版使用手册.pdf">
-          ${icon('download')}基础图解 PDF</a>
+          ${icon('download')}图文手册 PDF</a>
         <button class="icon-btn" id="guideClose" aria-label="关闭使用帮助" autofocus>${icon('x')}</button>
       </header>
       <div class="guide-main">

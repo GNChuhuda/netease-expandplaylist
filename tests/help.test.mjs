@@ -10,6 +10,7 @@ const guideCss = await source('web/guide.css')
 const titles = [...markdown.matchAll(/^## (.+)$/gm)].map(match => match[1].trim())
 const illustrations = [
   ['快速上手', 'choose'],
+  ['全部扩展', 'extra'],
   ['自选歌曲', 'pick'],
   ['智能推荐', 'discover'],
   ['创建与备份', 'preview'],
@@ -41,14 +42,16 @@ for (const offline of [false, true]) {
     assert.ok(guide.includes('多人同时使用会互相影响吗'))
     assert.ok(guide.includes('海风来信'))
     assert.ok(guide.includes('怎样保留原曲并只加两首新歌'))
-    assert.ok(guide.includes('href="' + prefix + 'shiyin-guide.pdf" download'))
+    const download = parseHTML(page).document.querySelector('#userGuide a.guide-download[download]')
+    assert.equal(download.getAttribute('href'), prefix + 'shiyin-guide.pdf')
+    assert.equal(download.textContent.trim(), '图文手册 PDF')
     for (const file of ['guide.css', 'guide.mjs'])
       assert.ok(page.includes('="' + prefix + file + '"'))
     assert.doesNotMatch(guide, /href="#|raw\.githubusercontent|README\.md|undefined|<iframe|<script/)
     const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map(match => match[1])
     assert.equal(ids.length, new Set(ids).size)
   })
-  test(dir + ' 图文帮助在对应章节提供四张可放大的本站截图', async () => {
+  test(dir + ' 图文帮助在对应章节提供可放大的本站截图', async () => {
     const { document } = parseHTML(page)
     const images = document.querySelectorAll('#userGuide img[src]')
     assert.equal(images.length, illustrations.length)

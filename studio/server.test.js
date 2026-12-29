@@ -208,7 +208,29 @@ test('loads every playlist page and accounts for missing tracks', async (t) => {
   })
   api.album = () =>
     ok({ album, songs: [{ id: 6, name: '单曲', artists: [{ name: '歌手' }] }] })
-  assert.deepEqual(await post('album', { id: 11 }), { songs: [song] })
+  assert.deepEqual(await post('album', { id: 11 }), {
+    songs: [song], album: { name: '专辑', type: '', subType: '', artist: '', artists: [] },
+  })
+})
+
+test('album exposes only the requested catalog labels and artist names', async (t) => {
+  const { api, login, post } = await fixture(t)
+  await login()
+  api.album = () => ok({
+    songs: [],
+    album: {
+      name: ' 演出 第1期 ', type: '专辑', subType: '现场版', description: 'secret',
+      artist: { name: '节目组', userId: 5 }, artists: [{ name: ' 群星 ' }, null, { id: 7 }],
+    },
+  })
+  assert.deepEqual(await post('album', { id: 11 }), {
+    songs: [],
+    album: { name: '演出 第1期', type: '专辑', subType: '现场版', artist: '节目组', artists: ['群星'] },
+  })
+  api.album = () => ok({ songs: [] })
+  assert.deepEqual(await post('album', { id: 11 }), {
+    songs: [], album: { name: '', type: '', subType: '', artist: '', artists: [] },
+  })
 })
 
 test('only adds to newly created playlists and checks nested error codes', async (t) => {

@@ -16,10 +16,16 @@ npm run build:pages
 - `web/` 是扫码版源码，`web/endpoint.mjs` 仅包含公开地址。请用构建结果发布，源模板的网络策略默认禁止连接。
 - `docs/` 用于本机版和离线版。构建时只复制白名单内的静态文件到 `dist/pages/` 和 `dist/pages/offline/`。
 - 顶栏的手写提示使用 [LXGW WenKai TC](https://github.com/google/fonts/tree/main/ofl/lxgwwenkaitc) 的 700 字重本地字体子集，仅含提示语用字。改文案时请一并更新 `web/star-note.woff2`，发布时保留字体许可 `web/star-note-OFL.txt`。
-- 两个页面的「使用帮助」都在构建时从 `USER_GUIDE.md` 生成。修改章节名或顺序后，在 `scripts/guide.mjs` 同步目录，再运行测试与构建。下载按钮使用本站的 `shiyin-guide.pdf`，图解更新时同步替换 `guide/shiyin-guide.pdf`。
-- 手册与 README 共用 `guide/readme/` 的四张示例截图。构建只复制 `scripts/guide.mjs` 列出的图片，两个版本都从本站读取。替换时请使用演示数据，核对尺寸、图注及放大效果，避免包含登录码或个人资料。
+- 两个页面的「使用帮助」都在构建时从 `USER_GUIDE.md` 生成。修改章节名或顺序后，在 `scripts/guide.mjs` 同步目录，再运行测试与构建。两个下载按钮共用本站的 `shiyin-guide.pdf`。
+- 手册与 README 共用 `guide/readme/` 的示例截图。构建只复制 `scripts/guide.mjs` 列出的图片，两个版本都从本站读取。替换时请使用演示数据，核对尺寸、图注及放大效果，避免包含登录码或个人资料。
 - `worker/` 是服务端源码。不要将 Worker 的构建目录、配置文件、运行日志或调试记录发布到 Pages。
 - GitHub Pages 选择从 `gh-pages` 分支根目录发布，保留 `.nojekyll`。只把 `dist/pages/` 内的文件提交到此分支。
+
+### 更新图文手册 PDF
+
+修改手册或示例图后，在装有微软雅黑和 ReportLab 4 的 Windows 环境运行 `python scripts/guide_pdf.py`。脚本读取同一份 Markdown 正文和示例原图，输出 `output/pdf/shiyin-guide.pdf`。如果章节结构或篇幅变化，请同步调整脚本中的分节和分页，检查目录跳转、图注和页脚，再用新文件替换 `guide/shiyin-guide.pdf`。
+
+运行 `npm run build:pages` 会将已核对的 PDF 复制到发布目录。普通网页构建及用户下载无需 Python。
 
 ## 更新后端
 

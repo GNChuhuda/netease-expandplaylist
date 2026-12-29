@@ -4,4 +4,5 @@
 *.html text eol=lf
 *.css text eol=lf
 *.png binary
+*.pdf binary
 *.woff2 binary

@@ -3,6 +3,7 @@ const { randomBytes } = require('node:crypto')
 const express = require('express')
 const { Cookie } = require('tough-cookie')
 const decode = require('safe-decode-uri-component')
+const albumInfo = require('../worker/album.cjs')
 
 class StudioError extends Error {
   constructor(status, message) {
@@ -271,7 +272,10 @@ function createApp(api) {
           requireInput(isId(id))
           const { songs, album } = await request('album', { id })
           verified(Array.isArray(songs))
-          return res.json({ songs: songs.map((song) => songInfo(song, album)) })
+          return res.json({
+            songs: songs.map((song) => songInfo(song, album)),
+            album: albumInfo(album),
+          })
         }
         case 'create': {
           requireInput(

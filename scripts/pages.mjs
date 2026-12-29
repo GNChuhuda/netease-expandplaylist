@@ -6,15 +6,16 @@ import { withGuide, guideImages } from './guide.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const out = join(root, 'dist', 'pages')
+const shared = ['album-types.mjs', 'expand.mjs']
 const online = [
-  'entry.mjs', 'endpoint.mjs', 'expand.mjs', 'icons.mjs', 'index.html',
+  ...shared, 'entry.mjs', 'endpoint.mjs', 'icons.mjs', 'index.html',
   'logo.svg', 'picker.mjs', 'preview.mjs', 'record.svg', 'selection.mjs',
   'studio.css', 'studio.mjs', 'ui.mjs', 'guide.mjs', 'guide.css',
   'recommend.mjs', 'evaluation.mjs', 'discovery.mjs', 'discover-view.mjs', 'discover.css',
   'filter-state.mjs', 'balance.mjs', 'star-note.woff2', 'star-note-OFL.txt',
 ]
 const offline = [
-  'covers.png', 'demo.mjs', 'example.library.json', 'expand.mjs', 'icons.mjs',
+  ...shared, 'covers.png', 'demo.mjs', 'example.library.json', 'icons.mjs',
   'index.html', 'library.mjs', 'logo.svg', 'pages.mjs', 'preview.mjs',
   'record.svg', 'studio.css', 'studio.mjs', 'ui.mjs',
 ]
@@ -49,7 +50,7 @@ for (const [folder, names, destination] of [['web', online, out], ['docs', offli
         : html.replace("connect-src 'none';", 'connect-src ' + origin + ';')
       await writeFile(target, withGuide(template, manual, isOffline))
     } else {
-      await copyFile(join(root, folder, name), target)
+      await copyFile(join(root, shared.includes(name) ? 'docs' : folder, name), target)
     }
   }
 }

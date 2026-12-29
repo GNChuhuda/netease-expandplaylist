@@ -4,6 +4,7 @@
 import { allowRequest } from './traffic.mjs'
 import { Failure, check, validId, verified } from './checks.mjs'
 import { exclusions } from './exclusions.mjs'
+import albumInfo from './album.cjs'
 
 export const pagesOrigin = 'https://gnchuhuda.github.io'
 
@@ -450,7 +451,7 @@ export async function handleApi(req, env, api) {
         check(validId(id))
         const { album, songs } = await get('album', { id })
         verified(Array.isArray(songs))
-        result = { songs: songs.map((s) => song(s, album)) }
+        result = { songs: songs.map((s) => song(s, album)), album: albumInfo(album) }
         break
       }
       case 'create': {

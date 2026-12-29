@@ -1,4 +1,4 @@
-import { analyze, publish } from './expand.mjs'
+import { ALBUM_TYPES, analyze, publish } from './expand.mjs'
 import { demoApi } from './demo.mjs'
 import { saveLibrary } from './pages.mjs'
 import { icon } from './icons.mjs'
@@ -99,18 +99,34 @@ function showTracks(result) {
   render(false)
 }
 
+function skippedAlbumsNote({ skippedAlbums }) {
+  if (!skippedAlbums?.length) return ''
+  return `<details class="album-skipped">
+    <summary>已跳过 ${skippedAlbums.length} 张专辑的扩展</summary>
+    <p>已保留原曲。点「返回设置」，在「额外扩展」勾选对应类型即可。</p>
+    <ul>${skippedAlbums.map(album => `<li>${escape(album.name || '未知专辑')} · ${escape(
+      album.types.map(type => ALBUM_TYPES[type]).join('、'))}</li>`).join('')}</ul>
+  </details>`
+}
+
 export async function preview(options) {
-  const { source, name, privacy, demo, login, expired, cache } = options
-  if (!cache.result) {
+  const { source, name, privacy, demo, login, expired, cache, albumTypes = [] } = options
+  const key = albumTypes.join(',')
+  if (!cache.result || cache.albumKey !== key) {
     const signal = progressDialog(false)
     try {
-      cache.result = await analyze({
+      const result = await analyze({
         source,
+        albumTypes,
+        albumCache: cache.albumCache,
         api: options.library?.api || (demo ? demoApi : api),
         onProgress: progress,
         signal,
         delay: options.library ? 0 : demo ? 38 : 300,
       })
+      if (signal.aborted) return
+      cache.result = result
+      cache.albumKey = key
     } catch (error) {
       if (signal.aborted) return
       if (error.status === 401) {
@@ -127,7 +143,6 @@ export async function preview(options) {
         [['返回'], ['重试', () => preview(options), 'primary']],
       )
     }
-    if (signal.aborted) return
   }
   const result = cache.result
   const {
@@ -148,6 +163,7 @@ export async function preview(options) {
     newPlaylistId: null,
   }
   const format = options.format
+  const exportLibrary = () => saveLibrary(source, result, name, cache.albumCache)
   function exportFile() {
     if (format === 'txt') {
       const safe = name.replace(/[\\/:*?"<>|]/g, '_')
@@ -157,7 +173,7 @@ export async function preview(options) {
         'text/plain;charset=utf-8',
       )
     } else {
-      saveLibrary(source, result, name)
+      exportLibrary()
     }
   }
   const action = !local
@@ -215,6 +231,10 @@ export async function preview(options) {
         ? '<p class="notice">没有找到新歌曲，扩展后仅包含原曲。</p>'
         : ''
     }
+    ${skippedAlbumsNote(result)}
+    ${result.skippedAlbums?.length && (local ? !demo : format === 'json')
+      ? '<p class="muted">JSON 曲库会保留跳过专辑的候选曲目，方便重新选择。扩展歌单只含本次预览中的歌曲。</p>'
+      : ''}
     <div class="tabs" id="songFilters">
       <button>全部歌曲</button><button ${
         addedCount ? '' : 'disabled'
@@ -225,7 +245,7 @@ export async function preview(options) {
       ['返回设置'],
       ...(!local || demo
         ? []
-        : [['导出曲库', () => saveLibrary(source, result, name), 'subtle']]),
+        : [['导出曲库', exportLibrary, 'subtle']]),
       action,
     ],
     { wide: true },

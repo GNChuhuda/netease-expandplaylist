@@ -1,4 +1,5 @@
 import { icon } from './icons.mjs'
+import { ALBUM_TYPES } from './expand.mjs'
 import { samples } from './demo.mjs'
 import { configurePages, openLocal } from './pages.mjs'
 import {
@@ -21,6 +22,10 @@ import { preview } from './preview.mjs'
 document
   .querySelectorAll('[data-icon]')
   .forEach((el) => (el.outerHTML = icon(el.dataset.icon)))
+
+$('albumChoices').innerHTML = Object.entries(ALBUM_TYPES).map(([key, label]) =>
+  `<label><input type="checkbox" autocomplete="off" name="albumTypes" value="${key}" />${escape(label)}</label>`,
+).join('')
 
 let user = null
 let library = null
@@ -110,8 +115,8 @@ function countName() {
 }
 function select(item) {
   selected = item
-  // Editing the name or privacy shouldn't require another full set of album reads.
-  previewCache = {}
+  // Keep reads reusable only while this account, library and playlist stay selected.
+  previewCache = { albumCache: new Map() }
   $('selected').innerHTML = item
     ? `
     <div class="mini">${cover(item.cover, 160)}</div>
@@ -279,13 +284,15 @@ $('profile').onclick = () =>
 $('settingsForm').onsubmit = (event) => {
   event.preventDefault()
   if (!selected?.count || loading) return
+  const form = new FormData(event.target)
   preview({
     source: selected,
     name: $('name').value.trim(),
-    privacy: Number(new FormData(event.target).get('privacy')),
+    privacy: Number(form.get('privacy')),
+    albumTypes: form.getAll('albumTypes'),
     demo: !user,
     library,
-    format: new FormData(event.target).get('format'),
+    format: form.get('format'),
     login,
     expired,
     save: saveRecord,
@@ -300,8 +307,8 @@ $('help').onclick = () =>
   <div class="tips">
     <h3>1　登录并选择歌单</h3>
     <p>点击「扫码登录」，用网易云音乐 App 扫码并确认。登录后可以选择自己创建或收藏的歌单。未登录时只能预览示例数据。</p>
-    <h3>2　预览完整专辑</h3>
-    <p>填写新歌单名称并选择可见范围。预览会逐张读取专辑，保留能读取的原曲，按歌曲 ID 去掉重复曲目。大歌单可能需要几分钟，可以随时取消分析。</p>
+    <h3>2　选择专辑类型并预览</h3>
+    <p>填写新歌单名称并选择可见范围。默认补全普通专辑，想补全原声带、现场、群星或综艺专辑，可在「额外扩展」中勾选。预览保留能读取的原曲，按歌曲 ID 去重，可随时取消分析。</p>
     <h3>3　确认创建</h3>
     <p>确认后才会在网易云音乐新建歌单，分批加入歌曲。请保持页面和启动窗口开启。完成后可以下载歌曲 ID 清单。</p>
     <p>登录凭证由本机服务临时保管。最近 20 次扩展记录按账号保存在此浏览器，可在「扩展记录」中清空。</p>

@@ -476,6 +476,47 @@ test('推荐只传必要元数据，匿名响应的 Cookie 和拒绝访问都不
   assert.deepEqual(b.writes, [])
 })
 
+test('专辑筛选只返回专辑标签和艺人名称，保留单曲原有艺人', async () => {
+  const b = browser()
+  await b.login()
+  const album = {
+    id: 81, name: ' 电影原声 ', type: '专辑', subType: '录音室版',
+    artist: { name: 'Various Artists', accountId: 17 },
+    artists: [{ name: ' 群星 ', id: 2 }, null, { name: ' ' }, { name: '乐团' }],
+    description: 'private', user: { nickname: 'private' }, subscribed: true,
+  }
+  b.api.album = () => ok({ album, songs: [{ id: 3, name: '单曲', ar: [{ id: 9, name: '歌手' }] }] })
+  const result = await b.post('album', { id: 81 })
+  assert.deepEqual(result.album, {
+    name: '电影原声', type: '专辑', subType: '录音室版',
+    artist: 'Various Artists', artists: ['群星', '乐团'],
+  })
+  assert.equal(result.songs[0].artist, '歌手')
+  assert.equal(result.songs[0].albumId, 81)
+  assert.doesNotMatch(JSON.stringify(result), /private|subscribed|accountId/)
+})
+
+test('专辑标签缺失或格式异常时安全留空，超长字段和艺人列表有上限', async () => {
+  const b = browser()
+  await b.login()
+  for (const album of [undefined, { name: {}, type: 4, subType: [], artist: 'abc', artists: {} }]) {
+    b.api.album = () => ok({ songs: [], album })
+    assert.deepEqual(await b.post('album', { id: 8 }), {
+      songs: [], album: { name: '', type: '', subType: '', artist: '', artists: [] },
+    })
+  }
+  const text = '长'.repeat(300)
+  const artist = { name: text }
+  b.api.album = () => ok({ songs: [], album: {
+    name: text, type: text, subType: text, artist, artists: Array(50).fill(artist),
+  } })
+  const { album } = await b.post('album', { id: 8 })
+  assert.deepEqual(album, {
+    name: text.slice(0, 256), type: text.slice(0, 40), subType: text.slice(0, 40),
+    artist: text.slice(0, 120), artists: Array(20).fill(text.slice(0, 120)),
+  })
+})
+
 test('优先使用歌曲发行年和热度，兼容相似歌曲、歌手热门作品和专辑的字段', async () => {
   const b = browser()
   await b.login()

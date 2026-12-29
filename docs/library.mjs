@@ -1,6 +1,11 @@
 const MAX_TRACKS = 50000
 const MAX_PLAYLISTS = 500
 const MAX_REFERENCES = 100000
+const albumFields = [
+  ['albumType', 'type', '专辑类型'],
+  ['albumSubType', 'subType', '专辑子类型'],
+  ['albumArtist', 'artist', '专辑歌手'],
+]
 
 function checkId(id, label) {
   if (!Number.isSafeInteger(id) || id < 1) {
@@ -24,7 +29,7 @@ function text(value, label, optional = false) {
 }
 
 // Both directions use the same allowlist. Never copy arbitrary metadata or cover URLs.
-function cleanTracks(rows) {
+function cleanTracks(rows, metadata) {
   if (!Array.isArray(rows) || !rows.length) {
     throw new Error('请导入包含歌曲信息的曲库 JSON 文件，tracks 不能为空。')
   }
@@ -34,14 +39,20 @@ function cleanTracks(rows) {
     const id = checkId(row?.id, `第 ${i + 1} 首歌曲的`)
     if (ids.has(id)) throw new Error(`歌曲 ID ${id} 重复，请检查 tracks。`)
     ids.add(id)
-    return {
+    const albumId = row.albumId == null ? null : checkId(row.albumId, `歌曲 ${id} 的专辑`)
+    const album = metadata?.get(albumId)
+    const track = {
       id,
       name: text(row.name, `歌曲 ${id} 的名称`),
       artist: text(row.artist, `歌曲 ${id} 的歌手`, true),
-      albumId:
-        row.albumId == null ? null : checkId(row.albumId, `歌曲 ${id} 的专辑`),
-      album: text(row.album, `歌曲 ${id} 的专辑名`, true),
+      albumId,
+      album: text(album?.name || row.album, `歌曲 ${id} 的专辑名`, true),
     }
+    for (const [field, , label] of albumFields) {
+      const value = text(album?.[field] || row[field], `歌曲 ${id} 的${label}`, true)
+      if (track.albumId && value) track[field] = value
+    }
+    return track
   })
 }
 
@@ -61,8 +72,13 @@ export function parseLibrary(data) {
     const song = Object.freeze({ ...row, cover: null })
     tracks.set(song.id, song)
     if (song.albumId === null) continue
-    if (!albums.has(song.albumId)) albums.set(song.albumId, [])
-    albums.get(song.albumId).push(song)
+    if (!albums.has(song.albumId)) albums.set(song.albumId, { songs: [], album: {} })
+    const { songs, album } = albums.get(song.albumId)
+    songs.push(song)
+    album.name ||= song.album
+    for (const [field, key] of albumFields) {
+      if (song[field]) album[key] ||= song[field]
+    }
   }
 
   let references = 0
@@ -111,7 +127,9 @@ export function parseLibrary(data) {
     }
     if (method === 'album') {
       checkId(id, '专辑')
-      return { songs: albums.get(id)?.slice() ?? [] }
+      const entry = albums.get(id)
+      if (!entry) return { songs: [] }
+      return { songs: entry.songs.slice(), album: { ...entry.album } }
     }
     throw new Error('文件曲库为只读模式，仅支持读取歌单和专辑。')
   }
@@ -119,14 +137,30 @@ export function parseLibrary(data) {
 }
 
 // Store the original selection separately so importing the file can reproduce the expansion.
-export function makeLibrary(source, result) {
+export function makeLibrary(source, result, albumCache) {
   const id = checkId(source?.id, '歌单')
   const name = text(source.name, '歌单名称')
-  const tracks = cleanTracks(result?.songs)
+  const metadata = new Map(result?.albums?.map(album => [album.id, album]))
+  const tracks = cleanTracks(result?.songs, metadata)
   const count = result.originalCount
   if (!Number.isSafeInteger(count) || count <= 0 || count > tracks.length) {
     throw new Error('原歌单曲目数无效，请重新分析。')
   }
   const songIds = tracks.slice(0, count).map((song) => song.id)
+  // Include only candidates from albums skipped in this preview. They are in
+  // the library for a later import, never in either playlist's selected IDs.
+  if (albumCache && result.skippedAlbums?.length) {
+    const seen = new Set(tracks.map(song => song.id))
+    const extra = []
+    for (const { id } of result.skippedAlbums) {
+      for (const song of albumCache.get(id)?.songs || []) {
+        if (song.albumId !== id || seen.has(song.id)) continue
+        seen.add(song.id)
+        if (seen.size > MAX_TRACKS) throw new Error('曲库最多支持 50000 首歌曲。')
+        extra.push(song)
+      }
+    }
+    if (extra.length) tracks.push(...cleanTracks(extra, metadata))
+  }
   return { tracks, playlists: [{ id, name, songIds }] }
 }
