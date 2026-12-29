@@ -241,11 +241,13 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     if (state.hasForward) {
       policy.textContent = '正在回看第 ' + state.number + ' 批，可直接补选。' +
         (state.settingsPending ? '新条件将在第 ' + (state.latestNumber + 1) + ' 批生效。' :
-          '点「下一批」逐批查看，或点「回到最新」返回第 ' + state.latestNumber + ' 批。')
+          '点批次数字可直接跳转，或点「回到最新」返回第 ' + state.latestNumber + ' 批。')
       return
     }
     policy.textContent = state.settingsPending
       ? '新条件将在下一批生效。本批保持不变，换批后已选歌曲也会保留。'
+      : state.hasPrevious
+      ? '点批次数字可跳到任意已看批次补选。回看时，后台会继续准备新推荐。'
       : '挑歌时自动准备下一批。筛选只影响推荐，已选歌曲会保留。首次换批会等所有原曲查完。'
   }
   $('recScope').textContent = '勾选才通过拾音云端查询对应记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。'
@@ -267,7 +269,10 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
       <span id="recTotal" role="status"></span>
       <div id="batchNav" role="group" aria-label="浏览推荐批次">
         <button class="subtle" id="prevBatch">${icon('down')}上一批</button>
-        <span id="batchPosition" role="status"></span>
+        <span class="batch-jump">
+          <span id="batchPosition" aria-hidden="true"></span>${icon('down')}
+          <select id="batchJump" aria-label="跳转到已看批次" autocomplete="off"></select>
+        </span>
         <button class="subtle" id="nextBatch"></button>
         <button class="subtle" id="latestBatch" hidden>回到最新</button>
       </div>
@@ -381,7 +386,25 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const list = $('pickList')
   const range = $('exploration')
   const limit = $('recLimit')
+  const batchJump = $('batchJump')
   const shown = () => selectedOnly ? [...picked.values()] : state.batch
+  function syncBatchJump(busy) {
+    // Only visited batches are destinations. Keep the same native control
+    // when moving through history, and drop stale options after a reset.
+    const latest = state.latestNumber
+    if (batchJump.childElementCount > latest) batchJump.replaceChildren()
+    for (let n = batchJump.childElementCount + 1; n <= latest; n++) {
+      const option = document.createElement('option')
+      option.value = String(n)
+      option.textContent = '第 ' + n + ' 批'
+      batchJump.append(option)
+    }
+    batchJump.disabled = busy || selectedOnly || latest === 1
+    batchJump.value = String(state.number)
+    batchJump.title = latest === 1 ? '目前只看过第一批' : '选择已看批次，直接跳转'
+    batchJump.setAttribute('aria-label', '跳转到已看批次，已看至第 ' + latest + ' 批')
+    $('batchPosition').textContent = state.number + ' / ' + latest
+  }
   function syncNavigation() {
     const busy = !!refill || state.filtering
     $('batchNav').hidden = selectedOnly
@@ -389,8 +412,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     $('latestBatch').hidden = !state.hasForward
     $('latestBatch').disabled = busy
     $('firstBatch').hidden = !!refill || selectedOnly || state.latestNumber === 1
-    $('batchPosition').textContent = state.number + ' / ' + state.latestNumber
-    $('batchPosition').setAttribute('aria-label', '第 ' + state.number + ' 批，已看至第 ' + state.latestNumber + ' 批')
+    syncBatchJump(busy)
     nextButton.disabled = busy || (!state.hasForward && !canSwitch())
     if (state.hasForward) {
       nextButton.innerHTML = '下一批' + icon('down')
@@ -600,6 +622,10 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   $('showPicked').onclick = () => { selectedOnly = true; notice.textContent = ''; render() }
   $('stopBatch').onclick = () => refill?.abort()
   $('prevBatch').onclick = () => revisit(state.number - 1)
+  batchJump.onchange = () => {
+    if (!batchJump.disabled) revisit(Number(batchJump.value))
+    batchJump.value = String(state.number)
+  }
   $('latestBatch').onclick = () => revisit(state.latestNumber)
   nextButton.onclick = async () => {
     if (refill || state.filtering || signal.aborted || selectedOnly) return
