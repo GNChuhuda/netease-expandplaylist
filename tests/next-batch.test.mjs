@@ -45,7 +45,56 @@ test('连续预生成第二、三批，点击直接使用结果，不联网也�
   assert.deepEqual(ids(state.batch), [14, 15])
 })
 
-test('修改每批数量、排除条件和回到首批均使旧结果失效', async () => {
+test('回看无需读取候选或再次排序，前进复用原批次，空结果不增加历史', async () => {
+  const { state, readCount } = picker()
+  const first = state.batch
+  state.markDisplayed()
+  await state.nextBatch(local)
+  const second = state.batch
+  state.markDisplayed()
+  await state.prefetch(local)
+  const reads = readCount()
+  assert.equal(state.goToBatch(0), false)
+  assert.equal(state.goToBatch(3), false)
+  assert.equal(state.goToBatch(1), true)
+  assert.equal(state.batch, first)
+  state.markDisplayed()
+  state.toggle(first[0], true)
+  assert.equal((await state.nextBatch(local)).cached, true)
+  assert.equal(state.batch, second)
+  assert.equal(state.preparedCount, 2)
+  assert.equal((await state.nextBatch(local)).changed, true)
+  assert.equal(readCount(), reads)
+  assert.deepEqual(ids(state.batch), [14, 15])
+  assert.equal((await state.nextBatch(local)).changed, false)
+  assert.equal(state.latestNumber, 3)
+  assert.equal(state.goToBatch(1), true)
+  state.toggle(first[0], false)
+  assert.equal(state.size, 0)
+  assert.equal(state.next(), true)
+  assert.equal(state.batch, second)
+})
+
+test('回看时手动排除立即隐藏对应歌曲，清除后恢复已看顺序，保留补选', async () => {
+  const { state, readCount } = picker()
+  await state.nextBatch(local)
+  const reads = readCount()
+  state.goToBatch(1)
+  state.toggle(state.batch[0], true)
+  state.setManual(new Set([10]), new Set([13]))
+  assert.deepEqual(ids(state.batch), [11])
+  state.goToBatch(2)
+  assert.deepEqual(ids(state.batch), [12])
+  state.goToBatch(1)
+  state.setManual(new Set(), new Set())
+  assert.deepEqual(ids(state.batch), [10, 11])
+  state.goToBatch(2)
+  assert.deepEqual(ids(state.batch), [12, 13])
+  assert.deepEqual(ids(state.selectedResult().songs), [10])
+  assert.equal(readCount(), reads)
+})
+
+test('修改每批数量、排除条件和重排首批均使旧结果失效', async () => {
   const { state } = picker()
   await state.prefetch(local)
   state.options.limit = 1
@@ -77,6 +126,38 @@ async function paged(lists = [91], firstPage = [4, 5]) {
     },
   }))
 }
+
+test('回看时后台补查仍基于最新批次，晚到的结果不跳页也不会再推荐已看曲目', async () => {
+  const state = await paged()
+  state.options.limit = 1
+  state.refresh()
+  state.markDisplayed()
+  await state.nextBatch(local)
+  state.markDisplayed()
+  const page = Promise.withResolvers()
+  const calls = []
+  const background = state.prefetch({
+    delay: 0, api(_, { offset }) { calls.push(offset); return page.promise },
+  })
+  await flush()
+  assert.deepEqual(calls, [40])
+  state.goToBatch(1)
+  state.markDisplayed()
+  state.queueSettings({ limit: 2 }, { songIds: new Set([4, 6]) })
+  state.toggle(state.batch[0], true)
+  page.resolve({ songs: [song(5), song(6), song(7), song(8)] })
+  await background
+  assert.equal(state.preparedCount, 2)
+  assert.equal(state.number, 1)
+  assert.deepEqual(ids(state.batch), [4])
+  await state.nextBatch(local)
+  assert.deepEqual(ids(state.batch), [5])
+  assert.equal(state.settingsPending, true)
+  await state.nextBatch(local)
+  assert.deepEqual(ids(state.batch), [7, 8])
+  assert.deepEqual(ids(state.selectedResult().songs), [4])
+  assert.deepEqual(calls, [40])
+})
 
 test('手动排除与清除不提前应用新条件，只有换批才采用新数量和排除项', async () => {
   const { state } = picker()

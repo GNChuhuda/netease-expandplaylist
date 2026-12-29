@@ -238,6 +238,12 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const policy = $('recPolicy')
   policy.setAttribute('role', 'status')
   function showPolicy() {
+    if (state.hasForward) {
+      policy.textContent = '正在回看第 ' + state.number + ' 批，可直接补选。' +
+        (state.settingsPending ? '新条件将在第 ' + (state.latestNumber + 1) + ' 批生效。' :
+          '点「下一批」逐批查看，或点「回到最新」返回第 ' + state.latestNumber + ' 批。')
+      return
+    }
     policy.textContent = state.settingsPending
       ? '新条件将在下一批生效。本批保持不变，换批后已选歌曲也会保留。'
       : '挑歌时自动准备下一批。筛选只影响推荐，已选歌曲会保留。首次换批会等所有原曲查完。'
@@ -251,13 +257,20 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
         <button id="showBatch">本批推荐</button>
         <button id="showPicked">已选</button>
       </div>
-      <button class="subtle" id="evaluate">${icon('sliders')}评估推荐</button>
+      <div class="rec-actions">
+        <button class="subtle" id="firstBatch" hidden title="按最新条件重排，清空已看批次，保留勾选">重排首批</button>
+        <button class="subtle" id="evaluate">${icon('sliders')}评估推荐</button>
+      </div>
     </div>
     <div class="pick-bulk" id="recBulk">
       <label><input type="checkbox" id="recAll" /><span id="recAllText">全选本批</span></label>
       <span id="recTotal" role="status"></span>
-      <button class="subtle" id="nextBatch" aria-describedby="prefetchStatus">${icon('refresh')}换一批</button>
-      <button class="subtle" id="firstBatch" hidden>回到首批</button>
+      <div id="batchNav" role="group" aria-label="浏览推荐批次">
+        <button class="subtle" id="prevBatch">${icon('down')}上一批</button>
+        <span id="batchPosition" role="status"></span>
+        <button class="subtle" id="nextBatch"></button>
+        <button class="subtle" id="latestBatch" hidden>回到最新</button>
+      </div>
       <button class="subtle" id="stopBatch" hidden>取消查找</button>
       <progress id="scanProgress" hidden aria-label="原曲查询进度"></progress>
       <span id="recNotice" role="status"></span>
@@ -290,11 +303,17 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const prefetchStatus = $('prefetchStatus')
   const prefetchProgress = $('prefetchProgress')
   const prefetchToggle = $('prefetchToggle')
+  const nextButton = $('nextBatch')
+  let preparationText = ''
   let paused = false
   function syncPreparation() {
     // Hide old results until a requested account filter has been resolved.
-    prefetchBox.hidden = state.filtering || !!refill || !prefetchStatus.textContent
-    $('nextBatch').title = prefetchBox.hidden ? '' : prefetchStatus.textContent
+    prefetchBox.hidden = state.filtering || !!refill || !preparationText
+    prefetchStatus.textContent = state.hasForward
+      ? preparationText.replace('下一批', '第 ' + (state.latestNumber + 1) + ' 批')
+      : preparationText
+    nextButton.title = state.hasForward ? '查看已生成的第 ' + (state.number + 1) + ' 批'
+      : prefetchBox.hidden ? '' : preparationText
   }
   function showPreparation(message) {
     if (signal.aborted || refill) return
@@ -315,7 +334,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     } else {
       prefetchProgress.removeAttribute('value')
     }
-    prefetchStatus.textContent = message
+    preparationText = message || ''
     syncPreparation()
   }
   function schedulePreparation() {
@@ -363,6 +382,25 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const range = $('exploration')
   const limit = $('recLimit')
   const shown = () => selectedOnly ? [...picked.values()] : state.batch
+  function syncNavigation() {
+    const busy = !!refill || state.filtering
+    $('batchNav').hidden = selectedOnly
+    $('prevBatch').disabled = busy || !state.hasPrevious
+    $('latestBatch').hidden = !state.hasForward
+    $('latestBatch').disabled = busy
+    $('firstBatch').hidden = !!refill || selectedOnly || state.latestNumber === 1
+    $('batchPosition').textContent = state.number + ' / ' + state.latestNumber
+    $('batchPosition').setAttribute('aria-label', '第 ' + state.number + ' 批，已看至第 ' + state.latestNumber + ' 批')
+    nextButton.disabled = busy || (!state.hasForward && !canSwitch())
+    if (state.hasForward) {
+      nextButton.innerHTML = '下一批' + icon('down')
+      nextButton.removeAttribute('aria-describedby')
+    } else {
+      nextButton.innerHTML = icon('refresh') + '换一批'
+      nextButton.setAttribute('aria-describedby', 'prefetchStatus')
+    }
+    syncPreparation()
+  }
   function update() {
     const rows = shown()
     const count = rows.filter(song => picked.has(Number(song.id))).length
@@ -380,9 +418,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     updateCoverage()
     $('showBatch').setAttribute('aria-pressed', !selectedOnly)
     $('showPicked').setAttribute('aria-pressed', selectedOnly)
-    $('nextBatch').hidden = selectedOnly
-    $('nextBatch').disabled = !!refill || state.filtering || !canSwitch()
-    $('firstBatch').hidden = selectedOnly || !state.hasPrevious
+    syncNavigation()
     $('recAllText').textContent = selectedOnly ? '全部已选' : '全选本批'
     list.innerHTML = rows.map((song, index) => `
       <li class="rec-row"><label>
@@ -398,14 +434,15 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
         '" aria-label="听过了，排除《' + escape(song.name) + '》或其歌手">听过了</button>'}</li>`).join('')
     if (!rows.length) {
       const li = document.createElement('li')
-      li.append(empty(selectedOnly ? '还没有勾选歌曲。' : state.canExplore
+      li.append(empty(selectedOnly ? '还没有勾选歌曲。' : state.hasForward
+        ? '本批歌曲已被手动排除，可清除手动排除或查看下一批。' : state.canExplore
         ? '暂无符合条件的歌曲，点「换一批」继续找歌。'
         : '没有更多符合条件的歌曲。可调整筛选条件或换一张歌单。'))
       list.append(li)
     }
     $('recFoot').textContent = selectedOnly ? '已选会跨批保留。取消勾选可移除歌曲。'
       : '第 ' + state.number + ' 批共 ' + rows.length + ' 首，其中 ' + rows.filter(s => s.newArtist).length +
-        ' 首来自原歌单未出现的歌手。' + (rows.length < prefs.limit && state.canExplore ? '点「换一批」可继续查找。' : '')
+        ' 首来自原歌单未出现的歌手。' + (!state.hasForward && rows.length < prefs.limit && state.canExplore ? '点「换一批」可继续查找。' : '')
     update()
   }
   function canSwitch() {
@@ -415,14 +452,22 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     state.queueSettings(readPreferences(), filters.exclusions())
     showPolicy()
     notice.textContent = ''
-    $('nextBatch').disabled = state.filtering || !!refill
+    syncNavigation()
     schedulePreparation()
+  }
+  function revisit(number) {
+    if (signal.aborted || refill || selectedOnly || !state.goToBatch(number)) return
+    // Review does not consume, restart, or pause the outstanding prefetch.
+    notice.textContent = ''
+    showPolicy()
+    render()
+    $('recBulk').scrollIntoView({ block: 'start' })
   }
   function firstBatch() {
     selectedOnly = false
     state.refresh(true)
     showPolicy()
-    notice.textContent = ''
+    notice.textContent = '已重排首批，保留所有勾选。'
     render()
     schedulePreparation()
   }
@@ -432,12 +477,10 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const status = $('recCoverage')
   function lockControls() {
     const busy = state.filtering || !!refill
-    syncPreparation()
+    syncNavigation()
     for (const control of [...controls, range, limit, $('excludeAlbums'), $('onlyNewArtists'),
       $('firstBatch'), $('clearManual'), $('evaluate'), $('showPicked'), $('showBatch')]) control.disabled = busy
-    $('nextBatch').disabled = busy || !canSwitch()
     $('stopBatch').hidden = !refill
-    $('firstBatch').hidden = !!refill || selectedOnly || !state.hasPrevious
     for (const button of list.querySelectorAll('[data-hide]')) button.disabled = busy
     list.setAttribute('aria-busy', String(busy))
     changed()
@@ -556,14 +599,17 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   $('showBatch').onclick = () => { selectedOnly = false; notice.textContent = ''; render() }
   $('showPicked').onclick = () => { selectedOnly = true; notice.textContent = ''; render() }
   $('stopBatch').onclick = () => refill?.abort()
-  $('nextBatch').onclick = async () => {
+  $('prevBatch').onclick = () => revisit(state.number - 1)
+  $('latestBatch').onclick = () => revisit(state.latestNumber)
+  nextButton.onclick = async () => {
     if (refill || state.filtering || signal.aborted || selectedOnly) return
+    if (state.hasForward) return revisit(state.number + 1)
     clearTimeout(startTimer)
     const ready = state.preparedCount !== null
     let advanced = false
     paused = false
     prefetchBox.hidden = true
-    prefetchStatus.textContent = $('nextBatch').title = ''
+    preparationText = prefetchStatus.textContent = nextButton.title = ''
     refill = new AbortController()
     try {
       const pending = state.nextBatch({ api, signal: refill.signal, onProgress({ stage, label, done, total }) {
@@ -583,7 +629,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
       const message = changed ? '第 ' + state.number + ' 批 · ' + state.batch.length +
         ' 首新推荐 · 参考 ' + state.sourceCount + ' 首原曲。'
         : state.canExplore ? '这次没找到符合条件的新歌，可再换一批。'
-        : '符合条件的推荐已看完。可回到首批或调整筛选。'
+        : '符合条件的推荐已看完。可回看之前的批次或调整筛选。'
       notice.textContent = message + (failed ? '部分来源暂不可用。' : '')
       if (changed) {
         showPolicy()
