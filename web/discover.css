@@ -126,6 +126,7 @@
   border-radius: 10px;
 }
 #prefetchBox .rec-line {
+  min-height: 30px;
   color: var(--ink);
   font-size: 13px;
   font-variant-numeric: tabular-nums;

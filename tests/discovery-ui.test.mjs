@@ -34,14 +34,17 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   const calls = []
   const scopes = []
   let excludedId
-  let supplement = false
+  const publicOffsets = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const method = new URL(url).pathname.slice(5)
     const { id, publicOnly, offset, limit } = JSON.parse(options.body)
     calls.push(method)
-    if (supplement && method === 'related') return Response.json({ playlists: [{ id: 800 }] })
+    // The fifth seed has an additional public playlist, discovered while
+    // browsing batch two, before changing the filters or the batch size.
+    if (method === 'related' && id === 4) return Response.json({ playlists: [{ id: 800 }] })
     if (method === 'tracks' && publicOnly) {
       assert.equal(id, 800)
+      publicOffsets.push(offset)
       const songs = Array.from({ length: limit }, (_, i) => song(900 + offset + i))
       return Response.json({ songs, total: 200, nextOffset: offset + songs.length })
     }
@@ -120,6 +123,8 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   assert.equal(displayed.size, 31) // one extra song appeared while a manual exclusion was on
   assert.ok(visible().every(name => !displayed.has(name)))
   assert.equal(visible().length, 50 - displayed.size)
+  assert.deepEqual(publicOffsets, [0])
+  assert.match(byId('prefetchStatus').textContent, /下一批已备好/)
   byId('showPicked').click()
   assert.equal(byId('pickList').querySelector('strong').textContent, initial)
   byId('evaluate').click()
@@ -170,9 +175,11 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   byId('recLimit').value = '100'
   byId('recLimit').onchange()
   assert.equal(visible().length, 47)
-  supplement = true
-  byId('nextBatch').click()
   await runRequests()
+  assert.match(byId('prefetchStatus').textContent, /下一批已备好 · 80 首/)
+  const beforeClick = calls.length
+  await byId('nextBatch').onclick()
+  assert.equal(calls.length, beforeClick)
   assert.equal(visible().length, 80)
   assert.ok(visible().every(name => Number(name.slice(2)) >= 900))
   byId('firstBatch').click()

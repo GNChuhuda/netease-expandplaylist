@@ -148,7 +148,27 @@ for (const startFirst of [true, false]) {
   }
 }
 
-test('后台入口只允许查询相似歌曲，错误回包无权清空前台会话', async t => {
+test('提前补充候选只查公开来源，不读取个人歌单、不更新会话或闲置时间', async t => {
+  const { api, prefetchCatalog, calls, activity } = await signedInTab(t)
+  for (const [method, data] of [
+    ['tracks', { id: 1 }], ['tracks', { publicOnly: 'true' }], ['tracks', { publicOnly: false }],
+    ['exclusions', {}], ['playlists', {}], ['add', {}], ['create', {}], ['logout', {}],
+  ]) await assert.rejects(prefetchCatalog(method, data))
+  assert.equal(calls.length, 1)
+  for (const method of ['related', 'popular', 'tracks']) {
+    const read = prefetchCatalog(method, method === 'tracks' ? { id: 1, publicOnly: true } : { id: 1 })
+    assert.equal(calls.at(-1).method, method)
+    calls.at(-1).reply({}, 'foreign')
+    await read
+  }
+  assert.deepEqual(activity, ['session-request'])
+  const check = api('playlists')
+  assert.equal(calls.at(-1).options.headers['X-Studio-Session'], 'initial')
+  calls.at(-1).reply({ playlists: [] }, 'ok')
+  await check
+})
+
+test('后台相似歌入口只允许查询相似歌曲，错误回包无权清空前台会话', async t => {
   const { api, prefetchSimilar, calls, activity } = await signedInTab(t)
   for (const method of ['exclusions', 'tracks', 'popular', 'create', 'add', 'logout', 'session', 'qr']) {
     const blocked = prefetchSimilar(method, {}, new AbortController().signal)

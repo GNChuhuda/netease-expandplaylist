@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { setImmediate as flush } from 'node:timers/promises'
 import { parseHTML } from 'linkedom'
 
-test('预查中断可续查，完成后换批不再等待相似歌，离开时停止在途请求', async t => {
+test('预查中断可续查，第二批自动备好第三批，离开时停止在途请求', async t => {
   const { window, document } = parseHTML(await readFile(new URL('../web/index.html', import.meta.url), 'utf8'))
   const byId = id => document.getElementById(id)
   window.HTMLElement.prototype.scrollIntoView = () => {}
@@ -75,7 +75,8 @@ test('预查中断可续查，完成后换批不再等待相似歌，离开时�
   assert.deepEqual(rows(), first)
   interrupt = null
   byId('prefetchToggle').click()
-  await until(() => byId('prefetchStatus').textContent.includes('原曲已查完'))
+  await until(() => byId('prefetchStatus').textContent.includes('下一批已备好'))
+  assert.equal(state.preparedCount, 30)
   assert.equal(successful.length, 24)
   assert.equal(new Set(successful).size, 24)
   assert.equal(state.number, 1)
@@ -88,8 +89,33 @@ test('预查中断可续查，完成后换批不再等待相似歌，离开时�
   assert.equal(calls.length, ready)
   assert.equal(state.number, 2)
   assert.ok(rows().every(title => !first.includes(title)))
+  const second = rows()
+  assert.equal(state.preparedCount, null)
+  await until(() => state.preparedCount === 30)
+  assert.match(byId('prefetchStatus').textContent, /下一批已备好 · 30 首/)
+  assert.deepEqual(rows(), second)
+  assert.equal(state.number, 2)
+  const more = byId('pickList').querySelector('input')
+  more.checked = true
+  more.dispatchEvent(new window.Event('change', { bubbles: true }))
+  assert.equal(state.preparedCount, 30)
+  await byId('nextBatch').onclick()
+  assert.equal(state.number, 3)
+  assert.equal(state.size, 2)
+  assert.equal(new Set([...first, ...second, ...rows()]).size, 90)
+  assert.equal(calls.length, ready)
+  await until(() => state.preparedCount === 30)
+  byId('recLimit').value = '10'
+  byId('recLimit').onchange()
+  assert.equal(state.preparedCount, null)
+  await until(() => state.preparedCount === 10)
+  await byId('nextBatch').onclick()
+  assert.equal(state.number, 4)
+  assert.equal(rows().length, 10)
+  await until(() => state.preparedCount === 10)
   assert.ok(!calls.includes('exclusions'))
   controller.abort()
+  assert.equal(state.preparedCount, null)
 
   const another = await open(302)
   interrupt = 'stall'

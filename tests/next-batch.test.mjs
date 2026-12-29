@@ -1,0 +1,190 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { setImmediate as flush } from 'node:timers/promises'
+import { createDiscovery, discover } from '../web/discovery.mjs'
+
+const song = id => ({ id, name: '歌曲' + id, albumId: id, artists: [{ id }] })
+const ids = songs => songs.map(s => s.id)
+const local = { delay: 0, api: assert.fail }
+
+function picker() {
+  let reads = 0
+  const songs = [10, 11, 12, 13, 14, 15].map(song)
+  const state = createDiscovery({
+    originals: [song(1)], checked: new Set([1]), seedCount: 1,
+    evidence: [{ kind: 'similar', seedId: 1, sourceId: 1, get songs() { reads++; return songs } }],
+  })
+  state.options.limit = 2
+  state.refresh()
+  return { state, readCount: () => reads }
+}
+
+test('连续预生成第二、三批，点击直接使用结果，不联网也不重新遍历候选', async () => {
+  const { state, readCount } = picker()
+  const shown = ids(state.batch)
+  for (const current of [1, 2]) {
+    state.markDisplayed()
+    const before = state.batch
+    assert.equal(state.preparedCount, null)
+    await state.prefetch(local)
+    assert.equal(state.preparedCount, 2)
+    assert.equal(state.number, current)
+    assert.equal(state.batch, before)
+    const reads = readCount()
+    state.toggle(before[0], true)
+    assert.equal((await state.nextBatch(local)).changed, true)
+    assert.equal(readCount(), reads)
+    assert.equal(state.size, current)
+    assert.equal(state.number, current + 1)
+    shown.push(...ids(state.batch))
+  }
+  assert.deepEqual(shown, [10, 11, 12, 13, 14, 15])
+  await state.prefetch(local)
+  assert.equal(state.preparedCount, 0)
+  assert.equal((await state.nextBatch(local)).changed, false)
+  assert.deepEqual(ids(state.batch), [14, 15])
+})
+
+test('修改每批数量、排除条件和回到首批均使旧结果失效', async () => {
+  const { state } = picker()
+  await state.prefetch(local)
+  state.options.limit = 1
+  state.refresh()
+  assert.equal(state.preparedCount, null)
+  await state.prefetch(local)
+  assert.equal(state.preparedCount, 1)
+  state.setExclusions({ songIds: new Set([11]) })
+  assert.equal(state.preparedCount, null)
+  await state.nextBatch(local)
+  assert.deepEqual(ids(state.batch), [12])
+  await state.prefetch(local)
+  state.refresh(true)
+  assert.equal(state.preparedCount, null)
+  assert.deepEqual(ids(state.batch), [10])
+  await state.nextBatch(local)
+  assert.deepEqual(ids(state.batch), [12])
+})
+
+// A small playlist whose only remaining sources are public follow-up pages.
+async function paged(lists = [91], firstPage = [4, 5]) {
+  return createDiscovery(await discover({
+    source: { id: 90, count: 2 }, delay: 0,
+    async api(method, body) {
+      if (method === 'related') return { playlists: lists.map(id => ({ id })) }
+      if (method !== 'tracks') return { songs: [] }
+      if (!body.publicOnly) return { songs: [song(1), song(2)], total: 2 }
+      return { songs: firstPage.map(song), total: 43, nextOffset: 40 }
+    },
+  }))
+}
+
+test('后台补查不推进游标或改动已选，点击才复核预生成前后勾选的合作歌曲', async () => {
+  const state = await paged()
+  state.setExclusions({ artistIds: new Set([80]) })
+  state.toggle(state.batch[0], true)
+  const initial = structuredClone(state.data)
+  const calls = []
+  await state.prefetch({
+    delay: 0,
+    async api(method, body) {
+      calls.push([method, body])
+      const duet = id => ({ ...song(id), artists: [{ id }, { id: 80 }] })
+      return { songs: [duet(4), duet(5), song(6)] }
+    },
+  })
+  assert.deepEqual(calls, [['tracks', { id: 91, offset: 40, limit: 80, publicOnly: true }]])
+  assert.deepEqual(state.data, initial)
+  assert.equal(state.preparedCount, 1)
+  assert.equal(state.size, 1)
+  state.toggle(state.batch[1], true)
+  assert.equal(state.size, 2)
+  const result = await state.nextBatch(local)
+  assert.equal(result.removed, 2)
+  assert.deepEqual(ids(state.batch), [6])
+  assert.equal(state.size, 0)
+  assert.equal(state.data.continuation, null)
+})
+
+test('换批接管后台补查，不重新请求正在读取的公开歌单', async () => {
+  const state = await paged([91, 92])
+  const page = Promise.withResolvers()
+  const calls = []
+  const background = state.prefetch({
+    delay: 0, api(_, { id }) { calls.push(id); return id === 91 ? page.promise : { songs: [song(7)] } },
+  })
+  await flush()
+  assert.deepEqual(calls, [91])
+  const next = state.nextBatch({
+    delay: 0, api(_, { id }) { calls.push(id); return { songs: [song(7)] } },
+  })
+  await flush()
+  assert.deepEqual(ids(state.batch), [4, 5])
+  assert.equal((await state.nextBatch(local)).busy, true)
+  page.resolve({ songs: [song(6)] })
+  await Promise.all([background, next])
+  assert.deepEqual(calls, [91, 92])
+  assert.deepEqual(ids(state.batch).sort(), [6, 7])
+})
+
+test('补查期间开启过滤按最新条件预生成，改回后复用同一页重新排序', async () => {
+  const state = await paged()
+  const page = Promise.withResolvers()
+  const task = state.prefetch({ delay: 0, api: () => page.promise })
+  await flush()
+  state.setExclusions({ songIds: new Set([6]) })
+  page.resolve({ songs: [song(6), song(7)] })
+  await task
+  assert.equal(state.preparedCount, 1)
+  state.setExclusions(undefined)
+  assert.equal(state.preparedCount, null)
+  await state.prefetch(local)
+  assert.equal(state.preparedCount, 2)
+  await state.nextBatch(local)
+  assert.deepEqual(ids(state.batch).sort(), [6, 7])
+})
+
+test('修改过滤后接管预查，即使补查断网也不能退回旧的本地推荐', async () => {
+  const state = await paged([91], [4, 5, 7])
+  state.options.limit = 2
+  state.refresh()
+  assert.deepEqual(ids(state.batch), [4, 5])
+  state.markDisplayed()
+  const page = Promise.withResolvers()
+  const background = state.prefetch({ delay: 0, api: () => page.promise })
+  await flush()
+  state.setExclusions({ songIds: new Set([7]) })
+  const switchBatch = state.nextBatch(local)
+  page.reject(Object.assign(new Error('断网'), { kind: 'network' }))
+  await Promise.all([assert.rejects(background, /断网/), assert.rejects(switchBatch, /断网/)])
+  assert.equal(state.preparedCount, null)
+  assert.equal(state.number, 1)
+  assert.ok(!ids(state.batch).includes(7))
+})
+
+for (const mode of ['取消', '限流']) {
+  test('后台补查遇到' + mode + '后不提交结果，再试仍从同一页开始', async () => {
+    const state = await paged()
+    const initial = structuredClone(state.data)
+    const controller = new AbortController()
+    const page = Promise.withResolvers()
+    let active
+    const task = state.prefetch({
+      delay: 0, signal: controller.signal,
+      api(_, body, signal) { active = signal; return page.promise },
+    })
+    await flush()
+    const rejected = assert.rejects(task, mode === '取消' ? { name: 'AbortError' } : { status: 429 })
+    if (mode === '取消') {
+      controller.abort()
+      assert.ok(active.aborted)
+      page.resolve({ songs: [song(999)] })
+    } else page.reject(Object.assign(new Error('限流'), { status: 429 }))
+    await rejected
+    assert.equal(state.preparedCount, null)
+    assert.deepEqual(state.data, initial)
+    await state.nextBatch({
+      delay: 0, api(_, { offset }) { assert.equal(offset, 40); return { songs: [song(7)] } },
+    })
+    assert.deepEqual(ids(state.batch), [7])
+  })
+}
