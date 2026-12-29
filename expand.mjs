@@ -1,3 +1,6 @@
+import { albumCredit, classifyAlbum } from './album-types.mjs'
+export { ALBUM_TYPES, classifyAlbum } from './album-types.mjs'
+
 const PAGE_SIZE = 500
 const BATCH_SIZE = 100
 
@@ -90,11 +93,23 @@ export async function readOriginals({
   return { originals: [...tracks.values()], unavailableCount, unavailableIds }
 }
 
-// Original tracks always precede the album additions.
-export async function analyze({ source, api, onProgress = () => {}, signal, delay = 300 }) {
-  const { originals, unavailableCount } = await readOriginals({
-    source, api, onProgress, signal, delay,
-  })
+// The caller owns this map and drops it on a playlist/account change.
+const originalKey = Symbol('originals')
+
+export async function analyze({
+  source, api, onProgress = () => {}, signal, delay = 300, albumTypes = [], albumCache,
+}) {
+  throwIfAborted(signal)
+  const enabled = new Set(albumTypes)
+  let original = albumCache?.get(originalKey)
+  if (!original || original.source !== source) {
+    albumCache?.clear()
+    const data = await readOriginals({ source, api, onProgress, signal, delay })
+    throwIfAborted(signal)
+    original = { source, ...data }
+    albumCache?.set(originalKey, original)
+  }
+  const { originals, unavailableCount } = original
   const tracks = new Map(originals.map(song => [Number(song.id), song]))
   const albumMap = new Map()
   const originalCount = tracks.size
@@ -111,11 +126,16 @@ export async function analyze({ source, api, onProgress = () => {}, signal, dela
         name: song.album,
         cover: song.cover,
         artist: song.artist,
+        ...(song.albumType && { albumType: song.albumType }),
+        ...(song.albumSubType && { albumSubType: song.albumSubType }),
+        ...(song.albumArtist && { albumArtist: song.albumArtist }),
       })
     }
   }
 
   const albums = [...albumMap.values()]
+  const skippedAlbums = []
+  let requested = false
   let unavailableAlbums = 0
   for (const [i, album] of albums.entries()) {
     const progress = {
@@ -124,21 +144,42 @@ export async function analyze({ source, api, onProgress = () => {}, signal, dela
       label: album.name,
     }
     onProgress({ ...progress, done: i })
-    if (i) await wait(delay, signal)
     throwIfAborted(signal)
-    let response
-    try {
-      response = await api('album', { id: album.id }, signal)
-    } catch (error) {
-      if (error.status !== 404) throw error
-      response = { songs: [] }
+    let response = albumCache?.get(album.id)
+    if (!response) {
+      if (requested) await wait(delay, signal)
+      throwIfAborted(signal)
+      requested = true
+      try {
+        response = await api('album', { id: album.id }, signal)
+      } catch (error) {
+        if (error.status !== 404) throw error
+        response = { songs: [] }
+      }
+      throwIfAborted(signal)
+      checkSongs(response?.songs)
+      if (response.songs.length) albumCache?.set(album.id, response)
     }
-    throwIfAborted(signal)
-    checkSongs(response?.songs)
-    if (!response.songs.length) unavailableAlbums++
-    for (const song of response.songs) {
-      const id = Number(song.id)
-      if (!tracks.has(id)) tracks.set(id, song)
+    const { songs, album: info } = response
+    if (!songs.length) {
+      unavailableAlbums++
+    } else {
+      const credit = info && albumCredit(info)
+      if (credit) album.albumArtist = credit
+      if (info?.type) album.albumType = info.type
+      if (info?.subType) album.albumSubType = info.subType
+      album.name = info?.name || album.name || songs[0].album
+      const types = classifyAlbum({
+        name: album.name, type: album.albumType, subType: album.albumSubType, artist: album.albumArtist,
+      })
+      if (types.length && !types.some(key => enabled.has(key))) {
+        skippedAlbums.push({ id: album.id, name: album.name || '未命名专辑', types })
+      } else {
+        for (const song of songs) {
+          const id = Number(song.id)
+          if (!tracks.has(id)) tracks.set(id, song)
+        }
+      }
     }
     onProgress({ ...progress, done: i + 1 })
   }
@@ -151,6 +192,7 @@ export async function analyze({ source, api, onProgress = () => {}, signal, dela
     missingCount,
     unavailableCount,
     unavailableAlbums,
+    skippedAlbums,
   }
 }
 

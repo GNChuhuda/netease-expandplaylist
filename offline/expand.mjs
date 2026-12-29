@@ -1,13 +1,24 @@
+import { albumCredit, classifyAlbum } from './album-types.mjs'
+export { ALBUM_TYPES, classifyAlbum } from './album-types.mjs'
+
 const PAGE_SIZE = 500
 const BATCH_SIZE = 100
+
+function abortReason(signal) {
+  return signal.reason ?? new DOMException('操作已取消', 'AbortError')
+}
+
+export function throwIfAborted(signal) {
+  if (signal?.aborted) throw abortReason(signal)
+}
 
 function validId(value) {
   if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
   return Number.isSafeInteger(value) && value > 0
 }
 
-function wait(ms, signal) {
-  signal?.throwIfAborted()
+export function wait(ms, signal) {
+  throwIfAborted(signal)
   if (ms <= 0) return
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -16,7 +27,7 @@ function wait(ms, signal) {
     }, ms)
     function cancel() {
       clearTimeout(timer)
-      reject(signal.reason)
+      reject(abortReason(signal))
     }
     signal?.addEventListener('abort', cancel, { once: true })
   })
@@ -28,8 +39,8 @@ function checkSongs(songs) {
   }
 }
 
-// This phase is read-only. Original tracks always precede the album additions.
-export async function analyze({
+// Shared read-only pagination for album expansion and recommendations.
+export async function readOriginals({
   source,
   api,
   onProgress = () => {},
@@ -37,7 +48,7 @@ export async function analyze({
   delay = 300,
 }) {
   const tracks = new Map()
-  const albumMap = new Map()
+  const unavailableIds = []
   let total = source.count
   let offset = 0
   let unavailableCount = 0
@@ -45,17 +56,17 @@ export async function analyze({
     onProgress({ stage: 'tracks', done: offset, total, label: source.name })
   }
 
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   reading()
   do {
     if (offset) await wait(delay, signal)
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     const page = await api(
       'tracks',
       { id: source.id, offset, limit: PAGE_SIZE },
       signal,
     )
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     checkSongs(page?.songs)
     if (offset && page.total != null && page.total !== total) {
       throw new Error('原歌单的曲目数量已变化，请重新分析。')
@@ -71,13 +82,37 @@ export async function analyze({
       throw new Error('未能读取完整歌单，请刷新歌单后重试。')
     }
     unavailableCount += next - offset - page.songs.length
+    if (Array.isArray(page.unavailableIds))
+      unavailableIds.push(...page.unavailableIds.filter(validId).map(Number))
     for (const song of page.songs) tracks.set(Number(song.id), song)
     offset = next
     reading()
   } while (offset < total)
 
+  if (!tracks.size) throw new Error('这个歌单没有可用歌曲，请换一个歌单。')
+  return { originals: [...tracks.values()], unavailableCount, unavailableIds }
+}
+
+// The caller owns this map and drops it on a playlist/account change.
+const originalKey = Symbol('originals')
+
+export async function analyze({
+  source, api, onProgress = () => {}, signal, delay = 300, albumTypes = [], albumCache,
+}) {
+  throwIfAborted(signal)
+  const enabled = new Set(albumTypes)
+  let original = albumCache?.get(originalKey)
+  if (!original || original.source !== source) {
+    albumCache?.clear()
+    const data = await readOriginals({ source, api, onProgress, signal, delay })
+    throwIfAborted(signal)
+    original = { source, ...data }
+    albumCache?.set(originalKey, original)
+  }
+  const { originals, unavailableCount } = original
+  const tracks = new Map(originals.map(song => [Number(song.id), song]))
+  const albumMap = new Map()
   const originalCount = tracks.size
-  if (!originalCount) throw new Error('这个歌单没有可用歌曲，请换一个歌单。')
   let missingCount = 0
   for (const song of tracks.values()) {
     if (!validId(song.albumId)) {
@@ -91,11 +126,16 @@ export async function analyze({
         name: song.album,
         cover: song.cover,
         artist: song.artist,
+        ...(song.albumType && { albumType: song.albumType }),
+        ...(song.albumSubType && { albumSubType: song.albumSubType }),
+        ...(song.albumArtist && { albumArtist: song.albumArtist }),
       })
     }
   }
 
   const albums = [...albumMap.values()]
+  const skippedAlbums = []
+  let requested = false
   let unavailableAlbums = 0
   for (const [i, album] of albums.entries()) {
     const progress = {
@@ -104,25 +144,46 @@ export async function analyze({
       label: album.name,
     }
     onProgress({ ...progress, done: i })
-    if (i) await wait(delay, signal)
-    signal?.throwIfAborted()
-    let response
-    try {
-      response = await api('album', { id: album.id }, signal)
-    } catch (error) {
-      if (error.status !== 404) throw error
-      response = { songs: [] }
+    throwIfAborted(signal)
+    let response = albumCache?.get(album.id)
+    if (!response) {
+      if (requested) await wait(delay, signal)
+      throwIfAborted(signal)
+      requested = true
+      try {
+        response = await api('album', { id: album.id }, signal)
+      } catch (error) {
+        if (error.status !== 404) throw error
+        response = { songs: [] }
+      }
+      throwIfAborted(signal)
+      checkSongs(response?.songs)
+      if (response.songs.length) albumCache?.set(album.id, response)
     }
-    signal?.throwIfAborted()
-    checkSongs(response?.songs)
-    if (!response.songs.length) unavailableAlbums++
-    for (const song of response.songs) {
-      const id = Number(song.id)
-      if (!tracks.has(id)) tracks.set(id, song)
+    const { songs, album: info } = response
+    if (!songs.length) {
+      unavailableAlbums++
+    } else {
+      const credit = info && albumCredit(info)
+      if (credit) album.albumArtist = credit
+      if (info?.type) album.albumType = info.type
+      if (info?.subType) album.albumSubType = info.subType
+      album.name = info?.name || album.name || songs[0].album
+      const types = classifyAlbum({
+        name: album.name, type: album.albumType, subType: album.albumSubType, artist: album.albumArtist,
+      })
+      if (types.length && !types.some(key => enabled.has(key))) {
+        skippedAlbums.push({ id: album.id, name: album.name || '未命名专辑', types })
+      } else {
+        for (const song of songs) {
+          const id = Number(song.id)
+          if (!tracks.has(id)) tracks.set(id, song)
+        }
+      }
     }
     onProgress({ ...progress, done: i + 1 })
   }
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   return {
     songs: [...tracks.values()],
     albums,
@@ -131,6 +192,7 @@ export async function analyze({
     missingCount,
     unavailableCount,
     unavailableAlbums,
+    skippedAlbums,
   }
 }
 

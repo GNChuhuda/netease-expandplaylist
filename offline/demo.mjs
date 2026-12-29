@@ -24,14 +24,14 @@ const albums = [
   '橘色海岸',
   '城市倒影',
   '黑胶酒馆',
-  '风的来信',
+  '风的来信 电影原声带',
   '星球日记',
-  '地下舞台',
+  '地下舞台 演唱会 Live',
   '海水之声',
   '琴键与光',
   '花房来客',
   '一座雪山',
-  '摩登派对',
+  '摩登派对 综艺原声 第1期',
   '最后一班车',
 ]
 const artists = [
@@ -108,6 +108,10 @@ export async function demoApi(method, { id, offset, limit }) {
     ).flat()
     return { songs: songs.slice(offset, offset + limit) }
   }
-  if (method === 'album') return { songs: albumSongs(id) }
+  if (method === 'album') {
+    const songs = albumSongs(id)
+    const { album: name, cover, artist } = songs[0]
+    return { songs, album: { name, artist: cover === 8 ? '群星' : artist } }
+  }
   throw new Error('示例模式仅供预览')
 }

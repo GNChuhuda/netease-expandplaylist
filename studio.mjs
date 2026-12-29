@@ -17,6 +17,7 @@ import {
 } from './ui.mjs'
 import { preview } from './preview.mjs'
 import { openPicker } from './picker.mjs'
+import { ALBUM_TYPES } from './expand.mjs'
 
 document
   .querySelectorAll('[data-icon]')
@@ -38,6 +39,25 @@ let sessionEnd = 0
 let mode = 'full'
 let pickerRequest
 let chosen = false
+
+const albumTypes = $('albumTypes')
+$('albumChoices').innerHTML = Object.entries(ALBUM_TYPES).map(([key, name]) =>
+  `<label><input type="checkbox" name="albumTypes" value="${key}" autocomplete="off">${escape(name)}</label>`,
+).join('')
+function enabledAlbums() {
+  return [...albumTypes.querySelectorAll('input')].filter(input => input.checked).map(input => input.value)
+}
+albumTypes.onchange = () => {
+  if (!previewCache || mode === 'discover') return
+  // Retain the read-only catalog, never the old set of publishable tracks.
+  previewCache.albumTypes = enabledAlbums()
+  delete previewCache.result
+  if (previewCache.selection) {
+    previewCache.previousPicks = previewCache.selection.list('selected')
+    delete previewCache.selection
+  }
+  if (mode === 'custom' && !$('picker').hidden) showPicker(false)
+}
 
 function page() {
   const history = !!user && location.hash === '#history'
@@ -136,7 +156,7 @@ function suggestedName(item) {
 function select(item) {
   selected = item
   // Editing the name or privacy shouldn't require another full set of album reads.
-  previewCache = {}
+  previewCache = { albumTypes: enabledAlbums(), albumCache: new Map() }
   $('selected').innerHTML = item
     ? `
     <div class="mini">${cover(item.cover, 160)}</div>
@@ -176,13 +196,14 @@ function updatePreview() {
 function showLibrary(scroll = false) {
   pickerRequest?.abort()
   pickerRequest = null
+  albumTypes.disabled = false
   $('picker').replaceChildren()
   $('picker').hidden = true
   $('library').hidden = false
   updatePreview()
   if (scroll) $('modeBar').scrollIntoView({ block: 'start' })
 }
-function showPicker() {
+function showPicker(scroll = true) {
   if (!selected || loading || !user) return
   pickerRequest?.abort()
   pickerRequest = new AbortController()
@@ -209,19 +230,28 @@ function showPicker() {
         if (!options.signal.aborted) $('picker').replaceChildren(
           empty('智能推荐未能加载，请稍后重试。', 'alert', '返回歌单', options.change))
       })
-  } else openPicker(options)
-  $('modeBar').scrollIntoView({ block: 'start' })
+  } else {
+    const input = document.activeElement?.closest('#albumChoices input')
+    albumTypes.disabled = true
+    openPicker(options).finally(() => {
+      if (options.signal.aborted) return
+      albumTypes.disabled = false
+      if (input && document.activeElement === document.body) input.focus({ preventScroll: true })
+    })
+  }
+  if (scroll) $('modeBar').scrollIntoView({ block: 'start' })
 }
 function switchMode(next) {
   const rename = $('name').value === suggestedName(selected)
   mode = next
+  albumTypes.hidden = mode === 'discover'
   for (const button of $('modes').children)
     button.setAttribute('aria-pressed', button.dataset.mode === mode)
   $('modeHint').textContent = mode === 'discover'
     ? '选好歌单和筛选条件，再点「开始智能推荐」。默认跳过原专辑。'
     : mode === 'custom'
-    ? '选择歌单后自动展开曲目，只加入勾选的歌曲。'
-    : '保留原曲，自动补全专辑并去重。'
+    ? '选歌单后自动展开。调整扩展类型时，仍在列表中的歌会保留勾选。'
+    : '保留原曲，按下方设置补全专辑并去重。'
   if (rename) {
     $('name').value = suggestedName(selected)
     countName()
@@ -315,6 +345,7 @@ function setAccount(account) {
       )}`
     : ''
   $('settingsForm').reset()
+  for (const input of albumTypes.querySelectorAll('input')) input.checked = false
   chosen = false
   select(null)
   switchMode('full')

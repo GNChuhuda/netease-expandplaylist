@@ -57,6 +57,9 @@ export function createSelection(result) {
       missingCount: 0,
       unavailableCount: 0,
       unavailableAlbums: 0,
+      ...(result.skippedAlbums?.length ? {
+        skippedAlbums: result.skippedAlbums.map(album => ({ ...album, types: [...album.types] })),
+      } : {}),
     }
   }
 

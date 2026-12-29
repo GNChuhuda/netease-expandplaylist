@@ -174,6 +174,11 @@
                   >
                 </div>
               </fieldset>
+              <fieldset class="field" id="albumTypes" aria-describedby="albumHint">
+                <legend>额外扩展</legend>
+                <div id="albumChoices"></div>
+                <p id="albumHint">普通专辑默认扩展，原曲不受影响。可多选。专辑同时符合多类时，按综艺、原声带、现场、群星的顺序归入第一项匹配的类型。</p>
+              </fieldset>
               <button id="preview" type="submit" class="primary big" disabled>
                 <i data-icon="sparkles"></i>预览扩展结果
               </button>
@@ -214,7 +219,7 @@
       <header>
         <h2 id="guideTitle"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.2 9a2.9 2.9 0 0 1 5.8 0c0 2.2-3 2.1-3 4.5m0 3v.15"/></svg>使用帮助</h2>
         <a class="guide-download" href="../shiyin-guide.pdf" download="拾音网页版使用手册.pdf">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>基础图解 PDF</a>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>图文手册 PDF</a>
         <button class="icon-btn" id="guideClose" aria-label="关闭使用帮助" autofocus><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
       </header>
       <div class="guide-main">
@@ -227,7 +232,7 @@
           </select>
         </label>
         <article id="guidePage" tabindex="0" aria-label="手册正文"><section class="guide-chapter" aria-labelledby="topic-0" >
-      <h3 id="topic-0">快速上手</h3><p>用网易云音乐 App <button class="guide-ref" data-topic="1">扫码登录</button>后，先选模式，再选歌单。你可以补全整张专辑、只挑几首歌，或从相似歌曲中发现新歌手。<strong>只有点「确认创建」才会新建歌单，原歌单保持不变。</strong></p>
+      <h3 id="topic-0">快速上手</h3><p>用网易云音乐 App <button class="guide-ref" data-topic="1">扫码登录</button>后，先选模式，再选歌单。普通专辑默认补全，原声带、现场、群星和综艺专辑可在「额外扩展」中勾选。<strong>只有点「确认创建」才会新建歌单，原歌单保持不变。</strong></p>
 <figure class="guide-figure" data-shape="wide">
           <button type="button" aria-haspopup="dialog" aria-controls="guideZoom">
             <img loading="lazy" decoding="async" src="../guide-choose.png" width="1650" height="1173" alt="扫码版主页，左侧选中「海风来信」，右侧可填写新名称并设置可见范围">
@@ -286,6 +291,45 @@
 <blockquote>
 <p><strong>「仅看新增」只改变预览列表。</strong> 在「全部扩展」模式下，即便屏幕上只显示新增歌曲，确认时仍会加入可读取的原曲和全部新增歌曲。想排除原曲，请切换到「自选歌曲」。</p>
 </blockquote>
+<h4>额外扩展哪些专辑</h4><p>「全部扩展」和「自选歌曲」都能用「额外扩展」。四项默认全关，可以多选。普通专辑照常补全。这个设置只决定要不要补入同专辑的其他歌曲，不会删掉原曲，也不会改变智能推荐。</p>
+<figure class="guide-figure" data-shape="wide">
+          <button type="button" aria-haspopup="dialog" aria-controls="guideZoom">
+            <img loading="lazy" decoding="async" src="../guide-extra.png" width="1650" height="291" alt="额外扩展中只勾选了 OST 原声带，其余三项关闭">
+            <span><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>查看大图</span>
+          </button>
+          <figcaption>想收集电影配乐，只勾「OST 原声带」即可同时补全普通专辑和原声带。</figcaption>
+        </figure>
+<table>
+<thead>
+<tr>
+<th>勾选项</th>
+<th>拾音参考哪些信息</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>OST 原声带</td>
+<td>电影、剧集、游戏等专辑名或类型中的原声带、OST、Soundtrack 等标记</td>
+</tr>
+<tr>
+<td>Live 现场</td>
+<td>「现场版」标记，或演唱会、现场录音、Live at 等专辑名线索</td>
+</tr>
+<tr>
+<td>群星专辑</td>
+<td>专辑署名「群星」「Various Artists」等。多人合唱或单人精选集不会因此自动归入群星</td>
+</tr>
+<tr>
+<td>综艺专辑</td>
+<td>综艺节目名、专辑艺人和「第几期」等线索</td>
+</tr>
+</tbody></table>
+<p><strong>一张专辑只归一类。</strong> 同时符合多类时，按综艺、原声带、现场、群星的顺序判断。例如，署名群星的电影原声带归原声带，标注现场版的综艺节目归综艺。只勾「Live 现场」不会补全已识别的综艺专辑。</p>
+<ol>
+<li>在模式下方勾选需要的类型。「全部扩展」点「预览扩展结果」，「自选歌曲」会自动更新候选。自选模式仍需勾选想保留的原曲。</li>
+<li>展开「已跳过 N 张专辑的扩展」查看专辑名和识别类型。想补回某一类，在预览点「返回设置」或「继续选歌」，再勾选它。</li>
+<li>关闭某一类时，仍在自选列表中的勾选会保留，已移出列表的新增歌曲会取消勾选。重新开启后，需要再勾一次这些歌。</li>
+</ol>
+<p>识别可能有误，缺少明确标记的专辑按普通专辑处理。可用「自选歌曲」逐首核对。离线版和本机版在「扩展设置」里勾选。导出的 JSON 曲库可包含跳过专辑的候选，方便下次重新勾选。新歌单和 TXT 只包含预览结果。</p>
 </section>
 <section class="guide-chapter" aria-labelledby="topic-3" hidden>
       <h3 id="topic-3">自选歌曲</h3><ol>

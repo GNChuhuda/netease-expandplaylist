@@ -1,4 +1,5 @@
 import { analyze, publish } from './expand.mjs'
+import { skippedAlbumsNote } from './picker.mjs'
 import { icon } from './icons.mjs'
 import {
   $,
@@ -100,12 +101,15 @@ export async function preview(options) {
   if (!cache.result) {
     const signal = progressDialog(false)
     try {
-      cache.result = await analyze({
+      const result = await analyze({
         source,
         api,
+        albumTypes: cache.albumTypes,
+        albumCache: cache.albumCache,
         onProgress: progress,
         signal,
       })
+      if (!signal.aborted) cache.result = result
     } catch (error) {
       if (signal.aborted) return
       if (error.status === 401 || error.status === 409) return expired(error)
@@ -176,6 +180,7 @@ export async function preview(options) {
         ? '<p class="notice">没有找到新歌曲，扩展后仅包含原曲。</p>'
         : ''
     }
+    ${skippedAlbumsNote(result, options.custom ? '继续选歌' : '返回设置')}
     <div class="tabs" id="songFilters">
       <button>全部歌曲</button><button ${
         addedCount ? '' : 'disabled'

@@ -22,9 +22,9 @@ export function openLocal() {
   )
 }
 
-export function saveLibrary(source, result, name) {
+export function saveLibrary(source, result, name, albumCache) {
   try {
-    const library = makeLibrary(source, result)
+    const library = makeLibrary(source, result, albumCache)
     // Keep the input playlist for repeatable previews and include the expanded one.
     const expandedId = Number(source.id) === 1 ? 2 : 1
     library.playlists.push({
@@ -130,7 +130,7 @@ export function configurePages(onLibrary) {
       <h3>1　选择或导入歌单</h3>
       <p>使用示例歌单，或通过「导入曲库」选择本地 JSON 文件。只使用文件里现有的歌曲和专辑信息。</p>
       <h3>2　预览并下载</h3>
-      <p>选择 JSON 可保留原歌单、扩展歌单与曲目信息，方便再次导入。TXT 只导出扩展后的歌曲 ID。下载内容由你保管。</p>
+      <p>默认补全普通专辑，可在「额外扩展」勾选其他类型。JSON 曲库保留原歌单、扩展歌单和跳过的专辑候选曲目，方便再选。TXT 只导出扩展后的歌曲 ID。</p>
       <h3>3　需要写入网易云音乐？</h3>
       <p>点击「本机登录」查看启动步骤。网页版不访问网易云账号，不保存扩展记录。</p>
     </div>`,

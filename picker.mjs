@@ -1,9 +1,20 @@
-import { analyze } from './expand.mjs'
+import { ALBUM_TYPES, analyze } from './expand.mjs'
 import { createSelection } from './selection.mjs'
 import { $, api, cover, escape, empty } from './ui.mjs'
 import { icon } from './icons.mjs'
 
 const pageSize = 30
+
+export function skippedAlbumsNote({ skippedAlbums }, back) {
+  if (!skippedAlbums?.length) return ''
+  const where = back ? '点「' + back + '」，在页面上方' : '在上方'
+  return `<details class="album-skipped">
+    <summary>已跳过 ${skippedAlbums.length} 张专辑的扩展</summary>
+    <p>仅跳过新增曲目，原曲仍可用。${where}「额外扩展」勾选对应类型即可。</p>
+    <ul>${skippedAlbums.map(album => `<li>${escape(album.name || '未知专辑')} · ${escape(
+      album.types.map(type => ALBUM_TYPES[type]).join('、'))}</li>`).join('')}</ul>
+  </details>`
+}
 
 // All requests here are read-only. Only a snapshot of the checked songs
 // can be handed to the existing confirmation and publication flow.
@@ -35,6 +46,7 @@ export async function openPicker(options) {
     try {
       const result = await analyze({
         source, api, signal,
+        albumTypes: cache.albumTypes, albumCache: cache.albumCache,
         onProgress({ stage, done, total, label }) {
           if (signal.aborted) return
           const reading = stage === 'tracks'
@@ -54,16 +66,25 @@ export async function openPicker(options) {
     }
   }
   const result = cache.result
-  if (!cache.selection) cache.selection = createSelection(result)
+  const notes = []
+  if (!cache.selection) {
+    cache.selection = createSelection(result)
+    if (cache.previousPicks) {
+      cache.selection.setMany(cache.previousPicks, true)
+      const removed = cache.previousPicks.length - cache.selection.size
+      if (removed) notes.push('已取消 ' + removed + ' 首不再扩展的歌曲。')
+      delete cache.previousPicks
+    }
+  }
   const selection = cache.selection
   $('pickInfo').textContent = '「' + source.name + '」 · ' + result.originalCount +
     ' 首原曲 · ' + result.addedCount + ' 首新增'
-  const notes = []
   if (result.unavailableCount) notes.push(result.unavailableCount + ' 首原曲无法读取，已跳过。')
   if (result.unavailableAlbums) notes.push(result.unavailableAlbums + ' 张专辑暂无可用曲目。')
   if (!result.addedCount) notes.push('未发现新增歌曲，可以从原曲中选择。')
   body.innerHTML = `
     ${notes.length ? '<p class="pick-warning">' + escape(notes.join(' ')) + '</p>' : ''}
+    ${skippedAlbumsNote(result)}
     <div class="pick-tools">
       <label class="search">${icon('search')}
         <input id="pickQuery" type="search" autocomplete="off"
@@ -88,7 +109,9 @@ export async function openPicker(options) {
   const list = $('pickList')
   const query = $('pickQuery')
   const all = $('pickAll')
-  let kind = 'all', page = 0, matches = []
+  let { kind = 'all', page = 0 } = cache.pickerView || {}
+  query.value = cache.pickerView?.query || ''
+  let matches = []
   function update() {
     const checked = matches.filter(selection.has).length
     all.disabled = !matches.length
@@ -103,6 +126,7 @@ export async function openPicker(options) {
     matches = selection.list(kind, query.value)
     const pages = Math.ceil(matches.length / pageSize)
     page = Math.max(0, Math.min(page, pages - 1))
+    cache.pickerView = { kind, page, query: query.value }
     const first = page * pageSize
     for (const button of $('pickTabs').children)
       button.setAttribute('aria-pressed', button.dataset.kind === kind)

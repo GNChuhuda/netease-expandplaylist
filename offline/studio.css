@@ -667,6 +667,65 @@ legend {
   width: 16px;
   height: 16px;
 }
+#albumChoices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+#albumChoices label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: #f5f6f8;
+  font-size: 13px;
+  cursor: pointer;
+}
+#albumChoices label:has(:checked) {
+  color: #be342b;
+  background: var(--light-red);
+  border-color: #ffc8bf;
+}
+#albumChoices input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--active);
+  cursor: pointer;
+}
+#albumChoices input:focus-visible {
+  outline: 2px solid var(--active);
+  outline-offset: 3px;
+}
+#albumHint {
+  margin-top: 6px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.album-skipped {
+  margin: 14px 0;
+  padding: 10px 14px;
+  background: #f5f6f8;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.album-skipped summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.album-skipped p, .album-skipped ul {
+  margin-top: 8px;
+  color: var(--soft);
+}
+.album-skipped ul {
+  padding-left: 1.3em;
+  max-height: 10em;
+  overflow: auto;
+  line-height: 1.75;
+}
 .big {
   margin-top: 28px;
   width: 100%;
@@ -1015,6 +1074,11 @@ progress::-moz-progress-bar {
   max-width: 90vw;
   width: max-content;
   animation: appear 0.2s ease;
+}
+@media (max-height: 720px) {
+  #settings {
+    position: static;
+  }
 }
 @media (max-width: 1150px) {
   .wrap {
