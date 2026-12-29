@@ -274,6 +274,7 @@ function mixSeeds(eligible, exposure, maximum, take) {
 
 function rank({
   originals = [], evidence = [], unavailableIds = [], exploration = 50, balanced = false,
+  recentPercent, lowPercent,
   onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [], exclusions, seedExposure,
 }, baseline) {
   const seeds = uniqueSongs(originals)
@@ -340,7 +341,7 @@ function rank({
     songs.push({ ...song, score, reason: reason(candidate), seedId: primarySeed(entry), newArtist })
     return true
   }
-  if (useBalance) mixBalanced(eligible, maximum, seedExposure, canTake, take)
+  if (useBalance) mixBalanced(eligible, maximum, seedExposure, canTake, take, { recentPercent, lowPercent })
   else if (!baseline && seedExposure) mixSeeds(eligible, seedExposure, maximum, take)
   else {
     for (const entry of eligible) {
