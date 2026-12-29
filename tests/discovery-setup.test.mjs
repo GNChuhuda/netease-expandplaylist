@@ -53,6 +53,41 @@ async function setup(t, intercept) {
   return { byId, filter, check, until, calls, cache, controller }
 }
 
+test('七种偏好有就地说明，切换模式只更新下批，历史标签与选择不会被覆盖', async t => {
+  const { byId, calls, cache, until, check } = await setup(t)
+  const profile = key => document.querySelector('[data-profile="' + key + '"]')
+  const options = {
+    precise: /多首原曲/, deep: /陌生歌手/, gems: /非热门/, nostalgia: /十年/,
+    surprise: /曲风/, default: /相似度/, ost: /原声/,
+  }
+  for (const [key, pattern] of Object.entries(options)) {
+    profile(key).click()
+    assert.equal(profile(key).getAttribute('aria-pressed'), 'true')
+    assert.match(byId('profileHint').textContent, pattern)
+  }
+  byId('recLimit').value = '10'
+  assert.deepEqual(calls, [])
+  byId('startDiscovery').click()
+  await until(() => cache.discovery?.preparedCount === 10)
+  const state = cache.discovery
+  const before = state.batch.map(s => s.id)
+  check(byId('pickList').querySelector('input'))
+  assert.equal(state.profile, 'ost')
+  profile('nostalgia').click()
+  assert.equal(state.profile, 'ost')
+  assert.match(byId('pickInfo').textContent, /原声探索/)
+  assert.deepEqual(state.batch.map(s => s.id), before)
+  await until(() => state.preparedCount === 10)
+  await byId('nextBatch').onclick()
+  assert.equal(state.profile, 'nostalgia')
+  assert.match(byId('pickInfo').textContent, /怀旧时光/)
+  assert.equal(state.size, 1)
+  byId('prevBatch').click()
+  assert.equal(state.profile, 'ost')
+  assert.deepEqual(state.batch.map(s => s.id), before)
+  assert.ok(!calls.some(c => ['listening', 'likes', 'albums'].includes(c)))
+})
+
 test('开始前不请求，先读取已选范围再推荐，首批和预生成的下一批按过滤条件补满', async t => {
   const { byId, filter, check, until, calls, cache } = await setup(t)
   assert.match(byId('startDiscovery').textContent, /开始智能推荐/)

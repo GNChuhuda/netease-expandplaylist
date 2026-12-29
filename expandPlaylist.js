@@ -54,7 +54,8 @@ async function main() {
     console.log(`💿 涉及专辑数：${albumIdSet.size}`);
 
     //获取所有专辑歌曲
-    const allSongIdSet = new Set();
+    const { isBackingTrack } = await import('./docs/expand.mjs');
+    const allSongIdSet = new Set(tracks.map(song => song.id));
     let index = 1;
 
     //遍历专辑ID集合 
@@ -65,7 +66,7 @@ async function main() {
       //提取专辑中的歌曲
       const songs = albumRes.data.songs || [];
       //将专辑中所有歌曲的 ID 添加到集合
-      songs.forEach(song => allSongIdSet.add(song.id));
+      songs.filter(song => !isBackingTrack(song)).forEach(song => allSongIdSet.add(song.id));
       index++;
       await sleep(300); // 防止请求太快
     }

@@ -25,12 +25,12 @@ INK, BODY, MUTED = "#23232D", "#363844", "#5A606E"
 RED, CORAL, PALE = "#C4322C", "#F2483F", "#FFF1EB"
 LINE, GRAY, WHITE = "#DEE1E6", "#F4F6F8", "#FFFFFF"
 TITLES = [
-    "快速上手", "扫码登录与全部扩展", "额外扩展哪些专辑", "自选歌曲", "智能推荐", "均衡发现",
-    "换批与补选", "过滤听过的歌和歌手", "推荐来源与效果评估",
-    "创建与备份", "离线练习与隐私", "常见问题",
+    "快速上手", "扫码登录与全部扩展", "额外扩展哪些专辑", "自选歌曲", "专辑视图与伴奏过滤",
+    "智能推荐", "七种推荐模式", "均衡发现", "换批与补选", "过滤听过的歌和歌手", "推荐来源与效果评估",
+    "歌单融合", "创建与备份", "离线练习与隐私", "常见问题",
 ]
-LINKS = {"扫码登录": 2, "全部扩展": 2, "自选歌曲": 4, "智能推荐": 5,
-         "创建与备份": 10, "离线练习": 11, "隐私与退出": 11, "常见问题": 12}
+LINKS = {"扫码登录": 2, "全部扩展": 2, "自选歌曲": 4, "智能推荐": 6, "歌单融合": 12,
+         "创建与备份": 13, "离线练习": 14, "隐私与退出": 14, "常见问题": 15}
 
 
 def sections():
@@ -88,7 +88,7 @@ class Manual:
         self.c = canvas.Canvas(str(out), pagesize=A4, pageCompression=1, invariant=1)
         self.c.setTitle("拾音网页版使用手册")
         self.c.setAuthor("拾音")
-        self.c.setSubject("网易云歌单扩展、自选歌曲与智能推荐图文指南")
+        self.c.setSubject("网易云歌单扩展、自选歌曲、智能推荐与歌单融合图文指南")
         self.page = 0
 
     def rect(self, x, top, w, h, fill, radius=0):
@@ -244,9 +244,10 @@ class Manual:
     def index(self):
         self.heading("手册目录")
         for entries in [
-            [(2, "登录与扩展"), (3, "专辑类型"), (4, "自选歌曲"), (5, "智能推荐")],
-            [(6, "均衡发现"), (7, "换批补选"), (8, "账号过滤"), (9, "推荐评估")],
-            [(10, "创建备份"), (11, "离线练习"), (11, "隐私与退出"), (12, "常见问题")],
+            [(2, "登录与扩展"), (3, "专辑类型"), (4, "自选歌曲"), (5, "专辑与伴奏")],
+            [(6, "智能推荐"), (7, "推荐模式"), (8, "均衡发现"), (9, "换批补选")],
+            [(10, "账号过滤"), (11, "推荐评估"), (12, "歌单融合"), (13, "创建备份")],
+            [(14, "离线练习"), (14, "隐私与退出"), (15, "常见问题")],
         ]:
             for col, (page, label) in enumerate(entries):
                 x = LEFT + col * (SPAN + 14) / 4
@@ -259,7 +260,7 @@ class Manual:
         intro = src.pop("拾音网页版使用手册")
         self.start("拾音网页版使用手册")
         self.para(intro[1], 11.2, 13)
-        self.image(intro[2], 415)
+        self.image(intro[2], 390)
         self.table(intro[4], [.40, .60], size=10.4, pad=5)
         self.index()
 
@@ -293,6 +294,18 @@ class Manual:
         self.para(example, 10.2, 9, leading=15.6, note=True)
         self.table(options, [.25, .75], 10, 4)
 
+        steps, example, filtered = src.pop("怎样按专辑选歌")
+        backing, markers, originals = src.pop("哪些伴奏会被跳过")
+        self.start()
+        self.heading("整张勾选，还是只选匹配的几首？")
+        self.steps(steps, 11.5, 10)
+        self.para(example, 11.2, note=True)
+        self.para(filtered, 11.2)
+        self.heading("哪些伴奏会被跳过")
+        self.para(backing, 11.2)
+        self.table(markers, [.46, .54], 10.8, 8)
+        self.para(originals, 11.2)
+
         about, before, pic, after = src.pop("智能推荐")
         self.start()
         self.para(about)
@@ -300,6 +313,15 @@ class Manual:
         self.y += 4
         self.image(pic, 340)
         self.steps(after, 10.8, 7)
+
+        about, modes, example, balance, caveat = src.pop("怎样选择推荐模式")
+        self.start()
+        self.para(about, 11.5)
+        self.table(modes, [.23, .77], 11, 9)
+        self.para(example, 11.3, note=True)
+        self.heading("配合均衡发现和账号过滤")
+        self.para(balance, 11.3)
+        self.para(caveat, 11.3)
 
         about, sliders, auto, example, bands, fallback = src.pop("怎样兼顾新老歌和小众作品")
         self.start()
@@ -349,6 +371,19 @@ class Manual:
         self.table(metrics, [.30, .70], 10.8, 8)
         self.heading("怎样衡量自己喜不喜欢？")
         self.para(feedback, 11.2, note=True)
+
+        about, = src.pop("歌单融合")
+        example, operations, steps = src.pop("怎样合并或比较已有歌曲")
+        recommend, weights = src.pop("怎样让多张歌单一起推荐")
+        self.start()
+        self.para(about, 11.4)
+        self.heading("合并去重、取交集和取差集")
+        self.para(example, 11.3)
+        self.table(operations, [.20, .48, .32], 10.8, 8)
+        self.steps(steps, 11.3)
+        self.heading("用多张歌单一起推荐")
+        self.steps(recommend, 11.3)
+        self.para(weights, 11.0, note=True)
 
         verify, pic, after, formats, interrupted = src.pop("创建与备份")
         self.start()

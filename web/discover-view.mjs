@@ -1,6 +1,8 @@
 import { assessDiscovery, createDiscovery, defaultPreferences, discover } from './discovery.mjs'
 import { splitAlbums } from './evaluation.mjs'
 import { createFilterState } from './filter-state.mjs'
+import { PROFILES, profileKey } from './profiles.mjs'
+import { loadFusion } from './fusion-view.mjs'
 import { icon } from './icons.mjs'
 import { $, api, closeDialog, cover, dialog, empty, escape, prefetchCatalog, toast } from './ui.mjs'
 
@@ -14,9 +16,29 @@ const axes = [
 
 function readPreferences(ratios) {
   return {
+    profile: profileKey($('recProfile').dataset.value),
     exploration: Number($('exploration').value), limit: Number($('recLimit').value),
     ...Object.fromEntries(switches.map(key => [key, $(key).checked])),
     ...ratios.values,
+  }
+}
+
+function setupProfiles(current) {
+  const picker = $('recProfile')
+  function choose(value) {
+    const key = profileKey(value)
+    picker.dataset.value = key
+    for (const button of picker.querySelectorAll('button'))
+      button.setAttribute('aria-pressed', String(button.dataset.profile === key))
+    $('profileHint').textContent = PROFILES[key].description +
+      (key !== 'default' ? ' 匹配不足时会补入其他相关歌曲。' : '')
+  }
+  choose(current)
+  picker.onclick = event => {
+    const button = event.target.closest('[data-profile]')
+    if (!button || picker.disabled || picker.dataset.value === button.dataset.profile) return
+    choose(button.dataset.profile)
+    picker.onchange?.()
   }
 }
 
@@ -88,7 +110,12 @@ function setupRatios(defaults) {
   return controls
 }
 
-function progress({ stage, done, total, label }) {
+function progress({ stage, done, total, label, sourceIndex, sourceCount }) {
+  if (sourceCount) {
+    $('recProgress').value = (sourceIndex + done / Math.max(1, total)) / sourceCount
+    $('recStage').textContent = '读取第 ' + (sourceIndex + 1) + ' / ' + sourceCount + ' 张歌单 · ' + done + ' / ' + total
+    return
+  }
   $('recProgress').value = done / Math.max(1, total)
   $('recStage').textContent = stage === 'tracks'
     ? '读取原歌单 · ' + done + ' / ' + total
@@ -157,12 +184,12 @@ export async function openDiscovery(options) {
   const root = $('picker')
   root.innerHTML = `
     <div class="pick-heading">
-      <h2>智能推荐</h2>
-      <button class="subtle" id="switchPlaylist">${icon('albums')}换个歌单</button>
+      <h2>${source.fusion ? '融合推荐' : '智能推荐'}</h2>
+      <button class="subtle" id="switchPlaylist">${icon('albums')}${source.fusion ? '调整来源' : '换个歌单'}</button>
     </div>
     <p class="pick-info" id="pickInfo"></p>
     <div id="pickBody"></div>`
-  $('pickInfo').textContent = source.name + ' · ' + source.count + ' 首'
+  $('pickInfo').textContent = source.name + ' · ' + source.count + ' 首' + (source.fusion ? '（去重前）' : '')
   $('switchPlaylist').onclick = change
   const body = $('pickBody')
   if (!source.count) {
@@ -171,8 +198,24 @@ export async function openDiscovery(options) {
   }
   const saved = cache.savedDiscovery
   const defaults = saved?.options || defaultPreferences
+  const weightTotal = source.fusion?.weights.reduce((a, b) => a + b, 0)
+  const share = weight => {
+    const percent = 100 * weight / weightTotal
+    return percent < 0.1 ? '&lt;0.1' : Number(percent.toFixed(1))
+  }
   body.innerHTML = `
     <div class="rec-controls">
+      ${source.fusion ? `<details class="fusion-context"><summary>查看推荐来源与权重</summary>
+        <ol>${source.fusion.sources.map((item, i) => '<li>' + escape(item.name) + ' · ' +
+          share(source.fusion.weights[i]) + '%</li>').join('')}</ol>
+        <p class="rec-note">按歌单偏好寻找候选。开启均衡发现后优先满足年代和热度目标。不会强制按比例凑数。</p></details>` : ''}
+      <fieldset id="recProfile" aria-describedby="profileHint">
+        <legend>推荐模式</legend>
+        <div>${Object.entries(PROFILES).map(([key, {label, description}]) =>
+          '<button type="button" data-profile="' + key + '" title="' + escape(description) + '">' +
+          escape(label) + '</button>').join('')}</div>
+        <p id="profileHint" aria-live="polite"></p>
+      </fieldset>
       <div class="rec-line">
         <label for="exploration">探索程度 <output id="recMood" for="exploration"></output></label>
         <label>每批 <select id="recLimit" aria-label="每批推荐数量">
@@ -249,6 +292,7 @@ export async function openDiscovery(options) {
   limit.value = String(defaults.limit)
   for (const key of switches) $(key).checked = !!defaults[key]
   const ratios = setupRatios(defaults)
+  setupProfiles(defaults.profile)
   for (const control of controls) control.checked = false
   function mood() {
     const label = range.value < 35 ? '熟悉' : range.value > 65 ? '探索' : '适中'
@@ -266,7 +310,7 @@ export async function openDiscovery(options) {
     start.hidden = start.disabled = value
     loading.hidden = !value
     ratios.lock(value)
-    for (const control of [...controls, range, limit, ...switches.map($)])
+    for (const control of [...controls, range, limit, $('recProfile'), ...switches.map($)])
       control.disabled = value
   }
   start.onclick = async () => {
@@ -291,9 +335,10 @@ export async function openDiscovery(options) {
       }
       readingKey = undefined
       $('recStage').textContent = '正在读取原歌单'
-      const data = saved?.data || await discover({
-        api, source, signal: run, onProgress: step => { if (!run.aborted) progress(step) },
-      })
+      const request = { api, source, signal: run, onProgress: step => { if (!run.aborted) progress(step) } }
+      const inputs = !saved && source.fusion ? await loadFusion(request) : {}
+      if (run.aborted) return
+      const data = saved?.data || await discover({ ...request, ...inputs, profile: preferences.profile })
       if (run.aborted) return
       const exclusions = filters.exclusions()
       if (saved) {
@@ -395,6 +440,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   toggle.checked = state.includeOriginals
   toggle.onchange = () => { state.includeOriginals = toggle.checked; changed() }
   $('evaluate').onclick = () => offerEvaluation(state, source, expired)
+  $('evaluate').hidden = !!source.fusion
   let selectedOnly = false
   let refill
   let background
@@ -404,7 +450,8 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const scan = $('scanProgress')
   function updateCoverage() {
     $('pickInfo').textContent = source.name + ' · 相似歌曲已查 ' + data.seedCount + ' / ' +
-      data.originals.length + ' 首原曲 · 本批参考 ' + state.sourceCount + ' 首'
+      data.originals.length + ' 首原曲 · 本批参考 ' + state.sourceCount + ' 首 · ' +
+      PROFILES[profileKey(state.profile)].label
   }
   const prefetchBox = $('prefetchBox')
   const prefetchStatus = $('prefetchStatus')
@@ -555,8 +602,8 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   }
   function reason(song, balanced) {
     const parts = []
-    if (balanced && song.releaseYear) parts.push(song.releaseYear + ' 年')
-    if (balanced && song.popularity > 0) parts.push('热度 ' + song.popularity)
+    if ((balanced || state.profile === 'nostalgia') && song.releaseYear) parts.push(song.releaseYear + ' 年')
+    if ((balanced || ['deep', 'gems'].includes(state.profile)) && song.popularity > 0) parts.push('热度 ' + song.popularity)
     parts.push(song.reason)
     return escape(parts.join(' · '))
   }
@@ -630,7 +677,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     const busy = state.filtering || !!refill
     ratios.lock(busy)
     syncNavigation()
-    for (const control of [...controls, range, limit, ...switches.map($),
+    for (const control of [...controls, range, limit, $('recProfile'), ...switches.map($),
       $('firstBatch'), $('clearManual'), $('evaluate'), $('showPicked'), $('showBatch')]) control.disabled = busy
     $('stopBatch').hidden = !refill
     for (const button of list.querySelectorAll('[data-hide]')) button.disabled = busy
@@ -814,7 +861,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   }
   $('firstBatch').onclick = firstBatch
   ratios.onchange = queueSettings
-  for (const control of [range, limit, ...switches.map($)])
+  for (const control of [range, limit, $('recProfile'), ...switches.map($)])
     control.onchange = queueSettings
   showPolicy()
   render()

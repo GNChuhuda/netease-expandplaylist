@@ -31,7 +31,8 @@ for (const offline of [false, true]) {
   const prefix = offline ? '../' : './'
   test(dir + ' 站内手册包含所有章节和本地 PDF，章节切换不会改变网页地址', () => {
     const guide = page.match(/<dialog id="userGuide"[\s\S]+?<\/dialog>/)[0]
-    assert.ok(guide.includes('data-start="' + (offline ? 6 : 0) + '"'))
+    const start = offline ? titles.indexOf('离线练习') + 1 : 0
+    assert.ok(guide.includes('data-start="' + start + '"'))
     assert.ok(guide.includes('评估推荐'))
     assert.ok(guide.includes('按我的账号排除'))
     assert.ok(guide.includes('四项默认都关闭'))
@@ -42,7 +43,17 @@ for (const offline of [false, true]) {
     assert.ok(guide.includes('多人同时使用会互相影响吗'))
     assert.ok(guide.includes('海风来信'))
     assert.ok(guide.includes('怎样保留原曲并只加两首新歌'))
-    const download = parseHTML(page).document.querySelector('#userGuide a.guide-download[download]')
+    const { document } = parseHTML(page)
+    const chapters = document.querySelectorAll('#guidePage section')
+    assert.equal(chapters[start].querySelector('h3').textContent, offline ? '离线练习' : '快速上手')
+    const fusion = [...chapters].find(topic => topic.querySelector('h3').textContent === '歌单融合')
+    const jump = [...chapters[0].querySelectorAll('.guide-ref')].find(button => button.textContent === '歌单融合')
+    assert.equal(chapters[jump.dataset.topic], fusion)
+    for (const action of ['合并去重', '取交集', '取差集', '混合推荐', '加权推荐'])
+      assert.ok(fusion.textContent.includes(action))
+    for (const topic of ['哪些伴奏会被跳过', '怎样按专辑选歌', '怎样选择推荐模式', '深度搜索', '沧海遗珠'])
+      assert.ok(guide.includes(topic))
+    const download = document.querySelector('#userGuide a.guide-download[download]')
     assert.equal(download.getAttribute('href'), prefix + 'shiyin-guide.pdf')
     assert.equal(download.textContent.trim(), '图文手册 PDF')
     for (const file of ['guide.css', 'guide.mjs'])

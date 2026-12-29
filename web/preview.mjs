@@ -1,4 +1,5 @@
 import { analyze, publish } from './expand.mjs'
+import { loadFusion } from './fusion-view.mjs'
 import { skippedAlbumsNote } from './picker.mjs'
 import { icon } from './icons.mjs'
 import {
@@ -33,7 +34,7 @@ function progressDialog(writing) {
   )
 }
 
-function progress({ stage, done, total, label }) {
+function progress({ stage, done, total, label, sourceIndex, sourceCount }) {
   const stages = {
     tracks: '读取原歌单',
     albums: '收集专辑歌曲',
@@ -44,6 +45,11 @@ function progress({ stage, done, total, label }) {
   $('step').textContent =
     stages[stage] + (stage === 'create' ? '' : '　' + done + ' / ' + total)
   const percent = (done / Math.max(total, 1)) * 100
+  if (sourceCount) {
+    $('step').textContent = '第 ' + (sourceIndex + 1) + ' / ' + sourceCount + ' 张 · ' + done + ' / ' + total + ' 首'
+    $('bar').value = (100 * sourceIndex + percent) / sourceCount
+    return
+  }
   $('bar').value =
     stage === 'tracks'
       ? 0.1 * percent
@@ -101,14 +107,16 @@ export async function preview(options) {
   if (!cache.result) {
     const signal = progressDialog(false)
     try {
-      const result = await analyze({
-        source,
-        api,
-        albumTypes: cache.albumTypes,
-        albumCache: cache.albumCache,
-        onProgress: progress,
-        signal,
-      })
+      const result = source.fusion
+        ? await loadFusion({ source, api, signal, onProgress: progress })
+        : await analyze({
+          source,
+          api,
+          albumTypes: cache.albumTypes,
+          albumCache: cache.albumCache,
+          onProgress: progress,
+          signal,
+        })
       if (!signal.aborted) cache.result = result
     } catch (error) {
       if (signal.aborted) return
@@ -122,6 +130,12 @@ export async function preview(options) {
     if (signal.aborted) return
   }
   const result = cache.result
+  if (result.fusion && !result.songs.length) {
+    return dialog('没有可加入的歌曲',
+      '<p>按当前融合方式未找到符合条件的歌曲。可以调整来源或切换融合方式。</p>' +
+        (result.unavailableCount ? '<p>有 ' + result.unavailableCount + ' 首原曲无法读取。</p>' : ''),
+      [['返回设置']])
+  }
   const {
     songs,
     originalCount,
@@ -135,6 +149,7 @@ export async function preview(options) {
     privacy,
     custom: options.custom,
     sourcePlaylistId: source.id,
+    ...(source.fusion ? { sourcePlaylistIds: source.fusion.sources.map(p => p.id) } : {}),
     cover: source.cover,
     songIds: songs.map((s) => Number(s.id)),
     totalSongs: songs.length,
@@ -142,7 +157,7 @@ export async function preview(options) {
   }
   const action = ['确认创建', () => write(options, result, record), 'primary']
   dialog(
-    options.recommended ? '推荐歌单预览' : options.custom ? '自选歌单预览' : '扩展预览',
+    options.recommended ? '推荐歌单预览' : result.fusion ? '融合歌单预览' : options.custom ? '自选歌单预览' : '扩展预览',
     `
     <div class="summary">
       ${cover(source.cover, 140)}
@@ -153,13 +168,18 @@ export async function preview(options) {
     } · 来自「${escape(source.name)}」</span></div>
     </div>
     <div class="numbers">
+      ${result.fusion ? `<div><b>${source.fusion.sources.length}</b>来源歌单</div>
+      <div><b>${albums.length}</b>关联专辑</div>
+      <div><b>${songs.length}</b>融合后歌曲</div>` : `
       <div><b>${originalCount}</b>原有歌曲</div><div><b>${
       albums.length
     }</b>关联专辑</div>
       <div><b>+${addedCount}</b>新增歌曲</div><div><b>${
       songs.length
-    }</b>${options.custom ? '已选歌曲' : '扩展后'}</div>
+    }</b>${options.custom ? '已选歌曲' : '扩展后'}</div>`}
     </div>
+    ${source.fusion ? `<details class="album-skipped"><summary>查看来源歌单</summary>
+      <ol>${source.fusion.sources.map(s => '<li>' + escape(s.name) + '</li>').join('')}</ol></details>` : ''}
     ${
       unavailableCount
         ? `<p class="notice">${unavailableCount} 首原曲无法读取，已跳过。</p>`
@@ -176,12 +196,13 @@ export async function preview(options) {
         : ''
     }
     ${
-      !addedCount && !options.custom
+      !addedCount && !options.custom && !result.fusion
         ? '<p class="notice">没有找到新歌曲，扩展后仅包含原曲。</p>'
         : ''
     }
+    ${result.skippedBackingCount ? `<p class="notice">已跳过 ${result.skippedBackingCount} 首伴奏，仅过滤新增曲目。</p>` : ''}
     ${skippedAlbumsNote(result, options.custom ? '继续选歌' : '返回设置')}
-    <div class="tabs" id="songFilters">
+    <div class="tabs" id="songFilters" ${result.fusion ? 'hidden' : ''}>
       <button>全部歌曲</button><button ${
         addedCount ? '' : 'disabled'
       }>仅看新增</button>

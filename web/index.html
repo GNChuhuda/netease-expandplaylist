@@ -110,14 +110,22 @@
             <button data-mode="full" aria-pressed="true"><i data-icon="albums"></i>全部扩展</button>
             <button data-mode="custom" aria-pressed="false"><i data-icon="list"></i>自选歌曲</button>
             <button data-mode="discover" aria-pressed="false"><i data-icon="sparkles"></i>智能推荐</button>
+            <button data-mode="fusion" aria-pressed="false"><i data-icon="merge"></i>歌单融合</button>
           </div>
           <p id="modeHint">保留原曲，按下方设置补全专辑并去重。</p>
         </div>
         <fieldset id="albumTypes" aria-describedby="albumHint">
           <legend>额外扩展</legend>
           <div id="albumChoices"></div>
-          <p id="albumHint">普通专辑默认扩展，原曲不受影响。可多选。专辑同时符合多类时，按综艺、原声带、现场、群星的顺序归入第一项匹配的类型。</p>
+          <p id="albumHint">普通专辑默认扩展，自动跳过标明伴奏的新增曲目，原曲不受影响。可多选。专辑同时符合多类时，按综艺、原声带、现场、群星的顺序归入第一项匹配的类型。</p>
         </fieldset>
+        <section id="fusionControls" hidden aria-label="歌单融合设置">
+          <div id="fusionActions" role="group" aria-label="融合方式" aria-describedby="fusionHint"></div>
+          <p id="fusionHint" aria-live="polite"></p>
+          <div class="fusion-row"><strong id="fusionCount" aria-live="polite"></strong>
+            <button type="button" id="fusionClear" hidden>清空选择</button></div>
+          <ol id="fusionSources"></ol>
+        </section>
         <div class="workspace">
           <section class="library" id="library" aria-labelledby="choose">
             <div class="section-title">

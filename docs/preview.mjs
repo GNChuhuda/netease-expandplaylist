@@ -231,6 +231,7 @@ export async function preview(options) {
         ? '<p class="notice">没有找到新歌曲，扩展后仅包含原曲。</p>'
         : ''
     }
+    ${result.skippedBackingCount ? `<p class="notice">已跳过 ${result.skippedBackingCount} 首伴奏，仅过滤新增曲目。</p>` : ''}
     ${skippedAlbumsNote(result)}
     ${result.skippedAlbums?.length && (local ? !demo : format === 'json')
       ? '<p class="muted">JSON 曲库会保留跳过专辑的候选曲目，方便重新选择。扩展歌单只含本次预览中的歌曲。</p>'

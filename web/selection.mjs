@@ -2,6 +2,7 @@
 // independent of the displayed page, search results and the cached analysis.
 export function createSelection(result) {
   const positions = new Map(result.songs.map((s, i) => [Number(s.id), i]))
+  const metadata = new Map(result.albums.map((a) => [Number(a.id), a]))
   const selected = new Set()
   const has = (song) => selected.has(Number(song.id))
   const isOriginal = (song) =>
@@ -25,7 +26,8 @@ export function createSelection(result) {
       if (filter === 'added' && isOriginal(song)) return false
       if (filter === 'selected' && !has(song)) return false
       if (!terms[0]) return true
-      const text = [song.name, song.artist, song.album]
+      const album = metadata.get(Number(song.albumId))
+      const text = [song.name, song.artist, song.album, album?.name, album?.albumArtist]
         .join(' ')
         .normalize('NFKC')
         .toLowerCase()
@@ -33,11 +35,44 @@ export function createSelection(result) {
     })
   }
 
+  // Group the eligible songs once. Hidden matches must never be changed by
+  // an album checkbox when a filter or search term narrows the list.
+  let groups
+  function albumGroups(matches = result.songs) {
+    if (!groups) {
+      const byAlbum = new Map()
+      for (const song of result.songs) {
+        const id = Number(song.albumId)
+        const known = Number.isSafeInteger(id) && id > 0
+        const key = known ? 'album:' + id : 'track:' + song.id
+        if (!byAlbum.has(key)) {
+          const info = known ? metadata.get(id) : undefined
+          byAlbum.set(key, {
+            key, known, songs: [], originalCount: 0,
+            name: known ? info?.name || song.album || '未命名专辑' : song.name || '未命名歌曲',
+            artist: info?.albumArtist || info?.artist || song.artist || '未知歌手',
+            cover: info?.cover || song.cover,
+          })
+        }
+        const group = byAlbum.get(key)
+        group.songs.push(song)
+        if (isOriginal(song)) group.originalCount++
+      }
+      groups = [...byAlbum.values()]
+    }
+    const visible = new Set(matches.map(song => Number(song.id)))
+    const rows = []
+    for (const group of groups) {
+      const shown = group.songs.filter(song => visible.has(Number(song.id)))
+      if (shown.length) rows.push({ ...group, shown })
+    }
+    return rows
+  }
+
   function selectedResult() {
     const songs = list('selected').map((song) => ({ ...song }))
     const originalCount = songs.filter(isOriginal).length
     const albums = new Map()
-    const metadata = new Map(result.albums.map((a) => [Number(a.id), a]))
     for (const song of songs) {
       const id = Number(song.albumId)
       if (!Number.isSafeInteger(id) || id <= 0 || albums.has(id)) continue
@@ -57,6 +92,7 @@ export function createSelection(result) {
       missingCount: 0,
       unavailableCount: 0,
       unavailableAlbums: 0,
+      ...(result.skippedBackingCount ? { skippedBackingCount: result.skippedBackingCount } : {}),
       ...(result.skippedAlbums?.length ? {
         skippedAlbums: result.skippedAlbums.map(album => ({ ...album, types: [...album.types] })),
       } : {}),
@@ -72,6 +108,7 @@ export function createSelection(result) {
     toggle,
     setMany,
     list,
+    albumGroups,
     selectedResult,
   }
 }

@@ -13,6 +13,7 @@ const online = [
   'studio.css', 'studio.mjs', 'ui.mjs', 'guide.mjs', 'guide.css',
   'recommend.mjs', 'evaluation.mjs', 'discovery.mjs', 'discover-view.mjs', 'discover.css',
   'filter-state.mjs', 'balance.mjs', 'star-note.woff2', 'star-note-OFL.txt',
+  'profiles.mjs', 'fusion.mjs', 'fusion-view.mjs',
 ]
 const offline = [
   ...shared, 'covers.png', 'demo.mjs', 'example.library.json', 'icons.mjs',

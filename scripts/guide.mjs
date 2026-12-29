@@ -6,8 +6,8 @@ const site = 'https://gnchuhuda.github.io/netease-expandplaylist/'
 const star = '<svg class="guide-star" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z" stroke-linejoin="round"/></svg>'
 const external = 'target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"'
 const repoLink = `href="${repository}" ${external}`
-const titles = ['快速上手', '扫码登录', '全部扩展', '自选歌曲', '智能推荐', '创建与备份', '离线练习', '常见问题', '隐私与退出']
-const symbols = ['disc', 'qr', 'albums', 'list', 'sparkles', 'download', 'grid', 'help', 'shield']
+const titles = ['快速上手', '扫码登录', '全部扩展', '自选歌曲', '智能推荐', '歌单融合', '创建与备份', '离线练习', '常见问题', '隐私与退出']
+const symbols = ['disc', 'qr', 'albums', 'list', 'sparkles', 'sliders', 'download', 'grid', 'help', 'shield']
 
 // Only these public README illustrations may be embedded or copied into Pages.
 export const guideImages = [
