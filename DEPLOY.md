@@ -17,6 +17,7 @@ npm run build:pages
 - `docs/` 用于本机版和离线版。构建时只复制白名单内的静态文件到 `dist/pages/` 和 `dist/pages/offline/`。
 - 顶栏的手写提示使用 [LXGW WenKai TC](https://github.com/google/fonts/tree/main/ofl/lxgwwenkaitc) 的 700 字重本地字体子集，仅含提示语用字。改文案时请一并更新 `web/star-note.woff2`，发布时保留字体许可 `web/star-note-OFL.txt`。
 - 两个页面的「使用帮助」都在构建时从 `USER_GUIDE.md` 生成。修改章节名或顺序后，在 `scripts/guide.mjs` 同步目录，再运行测试与构建。下载按钮使用本站的 `shiyin-guide.pdf`，图解更新时同步替换 `guide/shiyin-guide.pdf`。
+- 手册与 README 共用 `guide/readme/` 的四张示例截图。构建只复制 `scripts/guide.mjs` 列出的图片，两个版本都从本站读取。替换时请使用演示数据，核对尺寸、图注及放大效果，避免包含登录码或个人资料。
 - `worker/` 是服务端源码。不要将 Worker 的构建目录、配置文件、运行日志或调试记录发布到 Pages。
 - GitHub Pages 选择从 `gh-pages` 分支根目录发布，保留 `.nojekyll`。只把 `dist/pages/` 内的文件提交到此分支。
 

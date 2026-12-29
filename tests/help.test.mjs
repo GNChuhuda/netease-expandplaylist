@@ -8,6 +8,12 @@ const source = name => readFile(new URL('../' + name, import.meta.url), 'utf8')
 const markdown = await source('USER_GUIDE.md')
 const guideCss = await source('web/guide.css')
 const titles = [...markdown.matchAll(/^## (.+)$/gm)].map(match => match[1].trim())
+const illustrations = [
+  ['快速上手', 'choose'],
+  ['自选歌曲', 'pick'],
+  ['智能推荐', 'discover'],
+  ['创建与备份', 'preview'],
+]
 
 test('手写字由本站提供，附带字体许可', async () => {
   assert.match(guideCss, /url\(['"]\.\/star-note\.woff2['"]\)/)
@@ -34,13 +40,38 @@ for (const offline of [false, true]) {
     }
     assert.ok(guide.includes('多人同时使用会互相影响吗'))
     assert.ok(guide.includes('海风来信'))
-    assert.ok(guide.includes('14 首'))
+    assert.ok(guide.includes('怎样保留原曲并只加两首新歌'))
     assert.ok(guide.includes('href="' + prefix + 'shiyin-guide.pdf" download'))
     for (const file of ['guide.css', 'guide.mjs'])
       assert.ok(page.includes('="' + prefix + file + '"'))
     assert.doesNotMatch(guide, /href="#|raw\.githubusercontent|README\.md|undefined|<iframe|<script/)
     const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map(match => match[1])
     assert.equal(ids.length, new Set(ids).size)
+  })
+  test(dir + ' 图文帮助在对应章节提供四张可放大的本站截图', async () => {
+    const { document } = parseHTML(page)
+    const images = document.querySelectorAll('#userGuide img[src]')
+    assert.equal(images.length, illustrations.length)
+    for (const [i, [chapter, name]] of illustrations.entries()) {
+      const img = images[i]
+      assert.equal(img.closest('section').querySelector('h3').textContent, chapter)
+      assert.equal(img.getAttribute('src'), prefix + 'guide-' + name + '.png')
+      assert.equal(img.getAttribute('loading'), 'lazy')
+      assert.ok(img.getAttribute('alt')?.trim())
+      const figure = img.closest('figure')
+      assert.ok(figure.querySelector('button'))
+      assert.ok(figure.querySelector('figcaption')?.textContent.trim())
+      const png = await readFile(new URL('../guide/readme/' + name + '.png', import.meta.url))
+      assert.equal(Number(img.getAttribute('width')), png.readUInt32BE(16))
+      assert.equal(Number(img.getAttribute('height')), png.readUInt32BE(20))
+    }
+  })
+  test(dir + ' 手册构建拒绝外链、目录穿越和未列入清单的图片', () => {
+    const allowed = 'guide/readme/choose.png'
+    assert.ok(markdown.includes(allowed))
+    for (const path of ['https://other.example/choose.png', 'guide/readme/../choose.png', 'guide/readme/other.png']) {
+      assert.throws(() => withGuide(template, markdown.replace(allowed, path), offline), path)
+    }
   })
   test(dir + ' 顶栏手写提示和箭头均链接到仓库，不加载外部脚本、字体或嵌入内容', () => {
     const repo = 'https://github.com/GNChuhuda/netease-expandplaylist'

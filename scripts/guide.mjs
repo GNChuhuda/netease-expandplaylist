@@ -9,6 +9,18 @@ const repoLink = `href="${repository}" ${external}`
 const titles = ['快速上手', '扫码登录', '全部扩展', '自选歌曲', '智能推荐', '创建与备份', '离线练习', '常见问题', '隐私与退出']
 const symbols = ['disc', 'qr', 'albums', 'list', 'sparkles', 'download', 'grid', 'help', 'shield']
 
+// Only these public README illustrations may be embedded or copied into Pages.
+export const guideImages = [
+  ['choose', 1650, 1173], ['pick', 1650, 881],
+  ['discover', 1109, 1047], ['preview', 945, 966],
+].map(([name, width, height]) => ({
+  source: 'guide/readme/' + name + '.png', file: 'guide-' + name + '.png', width, height,
+}))
+
+function plain(text) {
+  return text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
 // Compile the checked-in manual into both static pages. No runtime markdown
 // dependency, account data, analytics request or third-party iframe is needed.
 export function withGuide(template, markdown, offline = false) {
@@ -23,6 +35,22 @@ export function withGuide(template, markdown, offline = false) {
   const md = new Marked({
     renderer: {
       html() { throw Error('手册不支持内嵌 HTML。') },
+      image() { throw Error('手册配图应独占一段。') },
+      paragraph({ tokens }) {
+        if (tokens.length !== 1 || tokens[0].type !== 'image')
+          return '<p>' + this.parser.parseInline(tokens) + '</p>\n'
+        const { href, text, title } = tokens[0]
+        const image = guideImages.find(item => item.source === href)
+        if (!image || !text.trim() || !title?.trim()) throw Error('请检查手册配图来源、描述和图注。')
+        const shape = image.width > image.height * 1.2 ? 'wide' : 'square'
+        return `<figure class="guide-figure" data-shape="${shape}">
+          <button type="button" aria-haspopup="dialog" aria-controls="guideZoom">
+            <img loading="lazy" decoding="async" src="${base}${image.file}" width="${image.width}" height="${image.height}" alt="${plain(text)}">
+            <span>${icon('search')}查看大图</span>
+          </button>
+          <figcaption>${plain(title)}</figcaption>
+        </figure>\n`
+      },
       link({ href, tokens }) {
         const text = this.parser.parseInline(tokens)
         if (href.startsWith('#')) {
@@ -87,6 +115,14 @@ export function withGuide(template, markdown, offline = false) {
           <button id="guideNext">下一节</button>
         </div>
       </footer>
+    </dialog>
+    <dialog id="guideZoom" aria-labelledby="guideZoomTitle">
+      <header>
+        <h2 id="guideZoomTitle">操作示例</h2>
+        <button id="guideScale" type="button" aria-controls="guideCanvas">放大</button>
+        <button id="guideZoomClose" class="icon-btn" type="button" aria-label="关闭大图" autofocus>${icon('x')}</button>
+      </header>
+      <div id="guideCanvas" tabindex="0" role="region" aria-label="示例图片"></div>
     </dialog>`
   const slot = '<div class="account">'
   if (!template.includes(slot) || !template.includes('id="help"')) throw Error('缺少使用帮助入口。')

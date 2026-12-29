@@ -2,7 +2,7 @@ import { mkdir, copyFile, readFile, writeFile, readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { API_ORIGIN } from '../web/endpoint.mjs'
-import { withGuide } from './guide.mjs'
+import { withGuide, guideImages } from './guide.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const out = join(root, 'dist', 'pages')
@@ -33,6 +33,7 @@ for (const [folder, names, destination] of [['web', online, out], ['docs', offli
     allowed.add('.nojekyll')
     allowed.add('offline')
     allowed.add('shiyin-guide.pdf')
+    for (const image of guideImages) allowed.add(image.file)
   }
   for (const entry of await readdir(destination, { withFileTypes: true })) {
     if (!allowed.has(entry.name) || entry.isSymbolicLink()) throw new Error('构建目录内存在非发布文件，已中止。')
@@ -54,4 +55,5 @@ for (const [folder, names, destination] of [['web', online, out], ['docs', offli
 }
 await writeFile(join(out, '.nojekyll'), '')
 await copyFile(join(root, 'guide', 'shiyin-guide.pdf'), join(out, 'shiyin-guide.pdf'))
+for (const { source, file } of guideImages) await copyFile(join(root, source), join(out, file))
 console.log('Pages ready in dist/pages. Public API origin:', origin)
