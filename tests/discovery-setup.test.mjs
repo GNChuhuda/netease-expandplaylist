@@ -8,7 +8,7 @@ const song = id => ({ id, name: '歌曲' + id, albumId: id, artists: [{ id: id =
 const catalog = {
   listening: { songIds: [101], artistIds: [102], albumIds: [], partial: false },
   likes: { songIds: [103], artistIds: [], albumIds: [], partial: false },
-  albums: { songIds: [], artistIds: [], albumIds: [115], partial: false },
+  albums: { songIds: [], artistIds: [], albumIds: [105, 106, 115], partial: false },
   tracks: { songs: [song(1)], total: 1 },
   similar: { songs: Array.from({ length: 25 }, (_, i) => song(101 + i)) },
   related: { playlists: [] }, popular: { songs: [] },
@@ -23,8 +23,8 @@ async function setup(t, intercept) {
   Object.assign(globalThis, { window: scope, document, Event: window.Event })
   const byId = id => document.getElementById(id)
   const filter = key => document.querySelector('[data-exclude="' + key + '"]')
-  function check(input) {
-    input.checked = true
+  function check(input, checked = true) {
+    input.checked = checked
     input.dispatchEvent(new window.Event('change', { bubbles: true }))
   }
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1700000000000 })
@@ -73,19 +73,69 @@ test('开始前不请求，先读取已选范围再推荐，首批和预生成�
   const rows = () => [...byId('pickList').querySelectorAll('strong')].map(el => el.textContent)
   const titles = start => Array.from({ length: 10 }, (_, i) => song(start + i).name)
   assert.deepEqual(rows(), titles(105))
+  const boxes = [...byId('pickList').querySelectorAll('input')]
+  check(boxes[0])
+  check(boxes[2])
   check(filter('albums'))
   assert.ok(byId('nextBatch').disabled && byId('prefetchBox').hidden)
   assert.equal(cache.discovery.number, 1)
   await flush()
   assert.equal(cache.discovery.preparedCount, null)
+  assert.equal(byId('showPicked').textContent, '已选 2')
+  check(boxes[1]) // Even a song blocked by the pending filter can still be picked.
   await until(() => cache.discovery.preparedCount === 10)
+  assert.deepEqual(rows(), titles(105))
+  assert.ok([...byId('pickList').querySelectorAll('input')].every((el, i) => el === boxes[i]))
+  assert.equal(byId('showPicked').textContent, '已选 3')
   assert.ok(!byId('nextBatch').disabled && !byId('prefetchBox').hidden)
   const beforeClick = calls.length
   await byId('nextBatch').onclick()
   assert.deepEqual(rows(), titles(116))
+  byId('showPicked').click()
+  assert.deepEqual(rows(), ['歌曲107'])
   assert.equal(calls.length, beforeClick)
   assert.deepEqual(calls.filter(key => ['listening', 'likes', 'albums'].includes(key)).sort(),
     ['albums', 'likes', 'listening'])
+})
+
+test('连续调整原专辑、歌手和红心过滤，无新歌时保留本批，换批成功才复核勾选', async t => {
+  const songs = catalog.similar.songs.map(row => {
+    if ([101, 111].includes(row.id)) return { ...row, albumId: 1 }
+    if (row.id === 115) return { ...row, artists: [{ id: 1 }] }
+    return row
+  })
+  const { byId, filter, check, until } = await setup(t, key => {
+    if (key === 'similar') return Response.json({ songs })
+    if (key === 'likes') return Response.json({ ...catalog.likes, songIds: songs.map(row => row.id) })
+  })
+  byId('recLimit').value = '10'
+  byId('exploration').value = '70'
+  check(byId('excludeAlbums'), false)
+  byId('startDiscovery').click()
+  const ready = () => byId('prefetchStatus')?.textContent.includes('已备好')
+  await until(ready)
+  const rows = () => [...byId('pickList').querySelectorAll('strong')].map(el => el.textContent)
+  const first = rows()
+  const boxes = [...byId('pickList').querySelectorAll('input')]
+  for (const id of [101, 104, 107]) check(boxes[first.indexOf(song(id).name)])
+  check(byId('excludeAlbums'))
+  assert.ok(!ready())
+  check(byId('onlyNewArtists'))
+  check(filter('likes'))
+  await until(() => byId('prefetchStatus').textContent.includes('暂未找到新歌'))
+  await byId('nextBatch').onclick()
+  assert.deepEqual(rows(), first)
+  assert.ok([...byId('pickList').querySelectorAll('input')].every((el, i) => el === boxes[i]))
+  assert.equal(byId('showPicked').textContent, '已选 3')
+  assert.match(byId('recFoot').textContent, /第 1 批/)
+  check(filter('likes'), false)
+  await until(ready)
+  assert.equal(byId('showPicked').textContent, '已选 3')
+  await byId('nextBatch').onclick()
+  assert.equal(rows().length, 10)
+  assert.ok(rows().every(name => !first.includes(name) && !['歌曲111', '歌曲115'].includes(name)))
+  byId('showPicked').click()
+  assert.deepEqual(rows(), ['歌曲107'])
 })
 
 test('账号过滤读取失败时停在设置，保留勾选，重新开始后再读歌单', async t => {

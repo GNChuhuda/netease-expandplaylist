@@ -7,6 +7,13 @@ import { $, api, closeDialog, cover, dialog, empty, escape, prefetchCatalog, toa
 const percent = n => (n * 100).toFixed(1) + '%'
 const labels = { heard: '听过的歌', artists: '听过的歌手', likes: '红心歌曲', albums: '收藏专辑' }
 
+function readPreferences() {
+  return {
+    exploration: Number($('exploration').value), limit: Number($('recLimit').value),
+    excludeAlbums: $('excludeAlbums').checked, onlyNewArtists: $('onlyNewArtists').checked,
+  }
+}
+
 function progress({ stage, done, total, label }) {
   $('recProgress').value = done / Math.max(1, total)
   $('recStage').textContent = stage === 'tracks'
@@ -168,10 +175,7 @@ export async function openDiscovery(options) {
   }
   start.onclick = async () => {
     if (attempt || signal.aborted) return
-    const preferences = {
-      exploration: Number(range.value), limit: Number(limit.value),
-      excludeAlbums: $('excludeAlbums').checked, onlyNewArtists: $('onlyNewArtists').checked,
-    }
+    const preferences = readPreferences()
     const requested = controls.filter(el => el.checked).map(el => el.dataset.exclude)
     const filters = createFilterState()
     attempt = new AbortController()
@@ -232,7 +236,13 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   const warnings = []
   if (data.unavailableCount) warnings.push(data.unavailableCount + ' 首原曲详情缺失，已跳过。')
   if (data.failed) warnings.push('部分来源暂不可用，已用其余来源推荐。')
-  $('recPolicy').textContent = '挑歌时自动准备下一批。更改条件后，本批和下一批都会重新筛选。首次换批会等所有原曲查完。'
+  const policy = $('recPolicy')
+  policy.setAttribute('role', 'status')
+  function showPolicy() {
+    policy.textContent = state.settingsPending
+      ? '新条件将在下一批生效。本批保持不变，成功换批后才会取消不符合条件的勾选。'
+      : '挑歌时自动准备下一批。调整条件只影响下一批，首次换批会等所有原曲查完。'
+  }
   $('recScope').textContent = '勾选才通过拾音云端查询对应记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。'
   $('recManualHint').hidden = false
   $('pickBody').insertAdjacentHTML('beforeend', `
@@ -372,7 +382,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     $('showBatch').setAttribute('aria-pressed', !selectedOnly)
     $('showPicked').setAttribute('aria-pressed', selectedOnly)
     $('nextBatch').hidden = selectedOnly
-    $('nextBatch').disabled = !!refill || state.filtering || (!state.batch.length && !state.canExplore)
+    $('nextBatch').disabled = !!refill || state.filtering || !canSwitch()
     $('firstBatch').hidden = selectedOnly || !state.hasPrevious
     $('recAllText').textContent = selectedOnly ? '全部已选' : '全选本批'
     list.innerHTML = rows.map((song, index) => `
@@ -399,10 +409,21 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
         ' 首来自原歌单未出现的歌手。' + (rows.length < prefs.limit && state.canExplore ? '点「换一批」可继续查找。' : '')
     update()
   }
-  function changeBatch(reset = false) {
+  function canSwitch() {
+    return state.batch.length > 0 || state.canExplore || state.settingsPending
+  }
+  function queueSettings() {
+    state.queueSettings(readPreferences(), filters.exclusions())
+    showPolicy()
+    notice.textContent = ''
+    $('nextBatch').disabled = state.filtering || !!refill
+    schedulePreparation()
+  }
+  function firstBatch() {
     selectedOnly = false
     const before = state.size
-    state.refresh(reset)
+    state.refresh(true)
+    showPolicy()
     notice.textContent = removedNote(before - state.size)
     render()
     schedulePreparation()
@@ -412,14 +433,6 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   }
   const hiddenSongs = new Set()
   const hiddenArtists = new Set()
-  function applyFilters() {
-    const rules = filters.exclusions()
-    for (const id of hiddenSongs) rules.songIds.add(id)
-    for (const id of hiddenArtists) rules.artistIds.add(id)
-    $('recManual').hidden = !(hiddenSongs.size || hiddenArtists.size)
-    $('manualCount').textContent = '手动排除 ' + hiddenSongs.size + ' 首歌、' + hiddenArtists.size + ' 位歌手'
-    return removedNote(state.setExclusions(rules))
-  }
   const controls = [...$('recFilters').querySelectorAll('[data-exclude]')]
   const status = $('recCoverage')
   function lockControls() {
@@ -427,7 +440,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     syncPreparation()
     for (const control of [...controls, range, limit, $('excludeAlbums'), $('onlyNewArtists'),
       $('firstBatch'), $('clearManual'), $('evaluate'), $('showPicked'), $('showBatch')]) control.disabled = busy
-    $('nextBatch').disabled = busy || (!state.batch.length && !state.canExplore)
+    $('nextBatch').disabled = busy || !canSwitch()
     $('stopBatch').hidden = !refill
     $('firstBatch').hidden = !!refill || selectedOnly || !state.hasPrevious
     for (const button of list.querySelectorAll('[data-hide]')) button.disabled = busy
@@ -482,10 +495,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
       try {
         await filters.change(key, requested, { api, signal })
         if (signal.aborted) return
-        note = applyFilters()
-        selectedOnly = false
-        render()
-        schedulePreparation()
+        queueSettings()
       } catch (error) {
         if (signal.aborted) return
         if (error.status === 401 || error.status === 409) return expired(error)
@@ -501,7 +511,9 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   }
   updateControls(removedNote(removedOnStart))
   function applyManual(message) {
-    const removed = applyFilters()
+    const removed = removedNote(state.setManual(hiddenSongs, hiddenArtists))
+    $('recManual').hidden = !(hiddenSongs.size || hiddenArtists.size)
+    $('manualCount').textContent = '手动排除 ' + hiddenSongs.size + ' 首歌、' + hiddenArtists.size + ' 位歌手'
     updateControls()
     render()
     schedulePreparation()
@@ -578,8 +590,11 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
         : state.canExplore ? '这次没找到符合条件的新歌，可再换一批。'
         : '符合条件的推荐已看完。可回到首批或调整筛选。'
       notice.textContent = message + (failed ? '部分来源暂不可用。' : '') + removedNote(removed)
-      render()
-      $('recBulk').scrollIntoView({ block: 'start' })
+      if (changed || !state.settingsPending) {
+        showPolicy()
+        render()
+        $('recBulk').scrollIntoView({ block: 'start' })
+      }
     } catch (error) {
       if (signal.aborted) return
       if (error.status === 401 || error.status === 409) return expired(error)
@@ -600,12 +615,10 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
       }
     }
   }
-  $('firstBatch').onclick = () => changeBatch(true)
-  range.onchange = () => { prefs.exploration = Number(range.value); changeBatch() }
-  limit.onchange = () => { prefs.limit = Number(limit.value); changeBatch() }
-  for (const key of ['onlyNewArtists', 'excludeAlbums']) {
-    $(key).onchange = () => { prefs[key] = $(key).checked; changeBatch() }
-  }
+  $('firstBatch').onclick = firstBatch
+  for (const control of [range, limit, $('onlyNewArtists'), $('excludeAlbums')])
+    control.onchange = queueSettings
+  showPolicy()
   render()
   schedulePreparation()
 }

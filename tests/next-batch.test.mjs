@@ -78,6 +78,57 @@ async function paged(lists = [91], firstPage = [4, 5]) {
   }))
 }
 
+test('手动排除与清除不提前应用新条件，只有换批才采用新数量和排除项', async () => {
+  const { state } = picker()
+  state.markDisplayed()
+  state.toggle(state.batch[0], true)
+  await state.prefetch(local)
+  state.queueSettings({ limit: 1 }, { songIds: new Set([10, 13]) })
+  assert.equal(state.preparedCount, null)
+  assert.equal(state.settingsPending, true)
+  assert.equal(state.setManual(new Set([11]), new Set()), 0)
+  assert.deepEqual(ids(state.batch), [10, 12])
+  state.markDisplayed()
+  state.setManual(new Set(), new Set())
+  assert.deepEqual(ids(state.batch), [10, 11])
+  await state.prefetch(local)
+  assert.equal(state.size, 1)
+  assert.equal(state.options.limit, 2)
+  assert.equal((await state.nextBatch(local)).removed, 1)
+  assert.deepEqual(ids(state.batch), [14])
+  assert.equal(state.options.limit, 1)
+  assert.equal(state.settingsPending, false)
+})
+
+test('补查中反复修改条件，取消换批后本批和勾选仍在，重试只提交最后一次设置', async () => {
+  const state = await paged()
+  const displayed = state.batch
+  state.markDisplayed()
+  state.toggle(displayed[0], true)
+  const page = Promise.withResolvers()
+  const background = state.prefetch({ delay: 0, api: () => page.promise })
+  await flush()
+  state.queueSettings({ limit: 1 }, { songIds: new Set([4, 6]) })
+  state.queueSettings({ limit: 2 }, { songIds: new Set([4, 7]) })
+  const controller = new AbortController()
+  const switching = state.nextBatch({ ...local, signal: controller.signal })
+  const rejected = Promise.all([background, switching].map(task =>
+    assert.rejects(task, { name: 'AbortError' })))
+  controller.abort()
+  page.resolve({ songs: [song(9)] })
+  await rejected
+  assert.equal(state.batch, displayed)
+  assert.equal(state.number, 1)
+  assert.equal(state.size, 1)
+  assert.equal(state.settingsPending, true)
+  const result = await state.nextBatch({
+    delay: 0, api: async () => ({ songs: [song(6), song(7), song(8)] }),
+  })
+  assert.equal(result.removed, 1)
+  assert.deepEqual(ids(state.batch), [6, 8])
+  assert.equal(state.settingsPending, false)
+})
+
 test('后台补查不推进游标或改动已选，点击才复核预生成前后勾选的合作歌曲', async () => {
   const state = await paged()
   state.setExclusions({ artistIds: new Set([80]) })
