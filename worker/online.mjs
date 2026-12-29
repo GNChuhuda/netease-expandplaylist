@@ -148,8 +148,23 @@ function label(text, max = 256) {
   return typeof text === 'string' ? text.trim().slice(0, max) : ''
 }
 
+// NetEase returns millisecond timestamps. Read the calendar year in UTC+8.
+// Ignore the years bordering the Unix epoch: zero, -1 and second-based
+// timestamps can all look like 1969/1970 releases. Keep earlier recordings.
+function yearOfRelease(song, album) {
+  const now = Date.now()
+  for (const item of [song, song.al, song.album, album]) {
+    const time = item?.publishTime
+    if (!Number.isSafeInteger(time) || time > now) continue
+    const year = new Date(time + 8 * 3600000).getUTCFullYear()
+    if (year >= 1900 && (year < 1969 || year > 1970)) return year
+  }
+}
+
 function song(s, album) {
   const a = s.al || s.album || album
+  const releaseYear = yearOfRelease(s, album)
+  const popularity = [s.pop, s.popularity].find(n => Number.isFinite(n) && n >= 0 && n <= 100)
   const credits = Array.isArray(s.ar) && s.ar.length ? s.ar : s.artists
   const names = []
   const artists = []
@@ -169,6 +184,8 @@ function song(s, album) {
     albumId: validId(a?.id) ? Number(a.id) : null,
     album: label(a?.name),
     cover: cover(a?.picUrl || album?.picUrl),
+    ...(releaseYear !== undefined ? { releaseYear } : {}),
+    ...(popularity !== undefined ? { popularity } : {}),
   }
 }
 
@@ -232,6 +249,13 @@ async function playlists(get, uid) {
   }
 }
 
+// Never forward arbitrary playlist text, language, mood or activity tags.
+const musicStyles = new Set([
+  '流行', '摇滚', '民谣', '电子', '舞曲', '说唱', '嘻哈', '轻音乐', '爵士', '乡村',
+  'R&B/Soul', 'R&B', '古典', '民族', '金属', '朋克', '蓝调', '雷鬼', '世界音乐',
+  '拉丁', 'New Age', '古风', '后摇', 'Bossa Nova', '另类/独立', '独立',
+])
+
 async function tracks(get, { id, offset = 0, limit = 500, publicOnly = false }) {
   check(
     validId(id) &&
@@ -243,12 +267,16 @@ async function tracks(get, { id, offset = 0, limit = 500, publicOnly = false }) 
       limit <= 500,
   )
   const { playlist } = await get('playlist_detail', { id })
+  const styles = new Set()
   if (publicOnly) {
     check(
       [0, '0'].includes(playlist?.privacy) && !playlist.private,
       404,
       '此推荐歌单不公开或不可用',
     )
+    if (Array.isArray(playlist.tags)) {
+      for (const tag of playlist.tags) if (musicStyles.has(tag)) styles.add(tag)
+    }
   }
   verified(Array.isArray(playlist?.trackIds))
   const total = playlist.trackIds.length
@@ -257,7 +285,9 @@ async function tracks(get, { id, offset = 0, limit = 500, publicOnly = false }) 
     .slice(offset, nextOffset)
     .map((x) => x?.id)
     .filter(validId)
-  if (!ids.length) return { songs: [], unavailableIds: [], total, nextOffset }
+  const page = { total, nextOffset }
+  if (styles.size) page.styleTags = [...styles]
+  if (!ids.length) return { songs: [], unavailableIds: [], ...page }
   const data = await get('song_detail', { ids: ids.join(',') })
   verified(Array.isArray(data.songs))
   const map = new Map(data.songs.filter((s) => validId(s?.id)).map((s) => [Number(s.id), s]))
@@ -267,8 +297,7 @@ async function tracks(get, { id, offset = 0, limit = 500, publicOnly = false }) 
       .filter(Boolean)
       .map((s) => song(s)),
     unavailableIds: ids.map(Number).filter((id) => !map.has(id)),
-    total,
-    nextOffset,
+    ...page,
   }
 }
 

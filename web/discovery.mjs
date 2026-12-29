@@ -1,6 +1,7 @@
 import { readOriginals, throwIfAborted, wait } from './expand.mjs'
 import { chooseSeeds, isExcluded, rankBatch } from './recommend.mjs'
 import { evaluateCase, splitAlbums } from './evaluation.mjs'
+import { needsBalance, summarizeBalance } from './balance.mjs'
 
 const valid = id => Number.isSafeInteger(Number(id)) && Number(id) > 0
 const artistIds = song => (song.artists || []).map(a => Number(a.id)).filter(valid)
@@ -78,6 +79,7 @@ export async function collectEvidence({
   const checked = new Set()
   const search = plan.order.slice(plan.relatedCount, plan.relatedCount + (continuation ? 1 : Math.min(seeds.length, 3)))
   const evidence = []
+  const styles = new Map()
   const known = new Set(originals.flatMap(artistIds))
   const byId = new Map(originals.map(s => [Number(s.id), s]))
   let attempts = 0
@@ -99,6 +101,7 @@ export async function collectEvidence({
       if (!Array.isArray(result?.[field])) throw new Error('推荐来源返回的数据不完整')
       if (method === 'similar') checked.add(details.id)
       if (method === 'tracks') {
+        if (Array.isArray(result.styleTags) && result.styleTags.length) styles.set(details.id, result.styleTags)
         const next = result.nextOffset ?? details.offset + result.songs.length
         const total = result.total ?? (result.songs.length === details.limit ? next + 1 : next)
         if (Number.isSafeInteger(next) && next > details.offset && next <= details.offset + details.limit &&
@@ -116,7 +119,10 @@ export async function collectEvidence({
     }
   }
   function add(kind, seedId, sourceId, songs, offset = 0) {
-    if (songs.length) evidence.push({ kind, seedId: Number(seedId), sourceId, songs, ...(offset ? { offset } : {}) })
+    if (!songs.length) return
+    const styleTags = kind === 'related' && styles.get(sourceId)
+    evidence.push({ kind, seedId: Number(seedId), sourceId, songs,
+      ...(offset ? { offset } : {}), ...(styleTags ? { styleTags } : {}) })
   }
   for (const id of seeds) {
     const songs = await get('similar', { id }, 'songs', '寻找相似歌曲')
@@ -236,7 +242,7 @@ export async function assessDiscovery({ data, source, ...options }) {
 }
 
 export const defaultPreferences = Object.freeze({
-  exploration: 50, excludeAlbums: true, onlyNewArtists: false, limit: 30,
+  exploration: 50, excludeAlbums: true, onlyNewArtists: false, balanced: false, limit: 30,
 })
 
 export function createDiscovery(data, { preferences, exclusions } = {}) {
@@ -297,7 +303,9 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     const rows = plan.result.songs
     // A tighter filter can invalidate every song from a previously staged
     // page. Keep that metadata, but allow one more lookup under the new rules.
-    const needsMore = rows.length < (nextSettings?.preferences || options).limit || needsVariety(rows)
+    const preferences = nextSettings?.preferences || options
+    const needsMore = rows.length < preferences.limit || needsVariety(rows)
+      || (preferences.balanced && needsBalance(rows))
     if (staged.continuation && (!rows.length || (!staged.supplemented && needsMore))) {
       let extra
       try {
@@ -386,7 +394,7 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   }
   function showPage(index) {
     position = index
-    const rows = history[position] ?? batch
+    const rows = history[position]?.songs ?? batch
     visible = manual ? rows.filter(song => !isExcluded(song, manual)) : rows
   }
   function goToBatch(number) {
@@ -411,8 +419,8 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   }
   function advance(previous, result) {
     if (!result.songs.length) return false
+    if (batch.length || displayed.size) history.push({ songs: batch, balanced: options.balanced })
     commitSettings()
-    if (batch.length || displayed.size) history.push(batch)
     seen = previous
     displayed.clear()
     batch = result.songs
@@ -455,6 +463,9 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     get size() { return picked.size },
     pickedInBatch(number) { return pickCounts[number - 1] || 0 },
     get batch() { return visible },
+    get balanceSummary() {
+      return (history[position]?.balanced ?? options.balanced) ? summarizeBalance(visible) : null
+    },
     get sourceCount() { return new Set(visible.map(s => s.seedId)).size },
     get needsScan() { return !!data.checked && data.seedCount < data.originals.length },
     get canExplore() { return this.needsScan || !!pending.length || !!data.continuation || !!this.preparedCount },

@@ -457,7 +457,7 @@ test('推荐只传必要元数据，匿名响应的 Cookie 和拒绝访问都不
   b.api.simi_playlist = ({ cookie }) => {
     assert.deepEqual(cookie, {})
     return ok({ playlists: [
-      { id: '20', privacy: 0, name: '名称', creator: { nickname: '姓名' } },
+      { id: '20', privacy: 0, name: '名称', tags: ['摇滚'], creator: { nickname: '姓名' } },
       { id: 20 }, { id: 21, privacy: 10 }, { id: 22, private: true }, { id: 0 },
     ] })
   }
@@ -474,6 +474,49 @@ test('推荐只传必要元数据，匿名响应的 Cookie 和拒绝访问都不
   await b.deny('similar', { id: 3 }, {}, 429)
   assert.equal((await b.post('playlists')).playlists[0].id, 7)
   assert.deepEqual(b.writes, [])
+})
+
+test('优先使用歌曲发行年和热度，兼容相似歌曲、歌手热门作品和专辑的字段', async () => {
+  const b = browser()
+  await b.login()
+  const album = { publishTime: Date.UTC(1999, 11, 31, 16), name: '跨年专辑' }
+  b.api.simi_song = () => ok({ songs: [
+    { id: 2, name: '零热度', album, popularity: 0 },
+    { id: 3, name: '旧录音', album, publishTime: Date.UTC(1965, 5, 1), popularity: 72.5 },
+  ] })
+  const similar = await b.post('similar', { id: 1 })
+  assert.deepEqual(similar.songs.map(s => [s.releaseYear, s.popularity]), [[2000, 0], [1965, 72.5]])
+  assert.ok(!JSON.stringify(similar).includes('publishTime'))
+  b.api.artist_top_song = () => ok({ songs: [
+    { id: 4, name: '新作', publishTime: Date.UTC(2015, 5), al: album, pop: 0, popularity: 30 },
+    { id: 5, name: '备用专辑', publishTime: 0, al: album, pop: 100 },
+    { id: 6, name: '备用字段', al: {}, album, pop: -1, popularity: 26 },
+  ] })
+  const popular = await b.post('popular', { id: 9 })
+  assert.deepEqual(popular.songs.map(s => [s.releaseYear, s.popularity]), [
+    [2015, 0], [2000, 100], [2000, 26],
+  ])
+  b.api.album = () => ok({ album, songs: [{ id: 7, name: '专辑曲目', al: {} }] })
+  assert.equal((await b.post('album', { id: 3 })).songs[0].releaseYear, 2000)
+})
+
+test('缺失或无效的时间和热度不推断为 1970 年或冷门歌曲', async () => {
+  const b = browser()
+  await b.login()
+  const timestamps = [
+    undefined, null, 0, -1, -1700000000, 1700000000, Date.UTC(1898, 5),
+    Date.now() + 86400000, [Date.UTC(2010, 5)], 'invalid', Date.UTC(2010, 5) + 0.5,
+  ]
+  const invalid = [undefined, null, -1, 101, true, false, '', ' ', [27], '100%', Number.NaN]
+  b.api.simi_song = () => ok({ songs: timestamps.map((publishTime, i) => ({
+    id: i + 2, name: '测试', publishTime, pop: invalid[i], popularity: invalid[i],
+  })) })
+  const { songs } = await b.post('similar', { id: 1 })
+  assert.equal(songs.length, timestamps.length)
+  for (const song of songs) {
+    assert.ok(!('releaseYear' in song))
+    assert.ok(!('popularity' in song))
+  }
 })
 
 test('候选歌手信息缺失、无效或被截断时标记不完整，完整信息不加标记', async () => {
@@ -548,6 +591,38 @@ test('相似歌单匿名读取并确认公开，私密及未知权限跳过，�
   assert.deepEqual(await b.post('tracks', { id: 7, offset: 1 }), {
     songs: [], unavailableIds: [27], nextOffset: 2, total: 2,
   })
+})
+
+test('只在匿名核实公开后返回白名单曲风，忽略重复、语种、情绪和自定义文本', async () => {
+  const b = browser()
+  await b.login()
+  const playlist = { privacy: '0', trackIds: [{ id: 11 }], tags: [
+    '华语', '爵士', '爵士', '治愈', '跑步', '摇滚', '自定义', 'R&B/Soul', ['民谣'], null,
+  ] }
+  let details = 0
+  b.api.playlist_detail = () => ok({ playlist })
+  b.api.song_detail = () => {
+    details++
+    return ok({ songs: [{ id: 11, name: '候选', publishTime: Date.UTC(2017, 5), pop: 51 }] })
+  }
+  const query = { id: 7, publicOnly: true }
+  const page = await b.post('tracks', query)
+  assert.deepEqual(page.styleTags, ['爵士', '摇滚', 'R&B/Soul'])
+  assert.equal(page.songs[0].releaseYear, 2017)
+  assert.equal(page.songs[0].popularity, 51)
+  assert.equal(details, 1)
+  assert.ok(!('styleTags' in await b.post('tracks', { id: 7 })))
+  playlist.private = true
+  await b.deny('tracks', query, {}, 404)
+  assert.equal(details, 2)
+  playlist.private = false
+  playlist.trackIds = []
+  assert.deepEqual((await b.post('tracks', query)).styleTags, page.styleTags)
+  for (playlist.tags of [undefined, null, '民谣', ['英语', '安静', '摇滚-自定义']]) {
+    assert.ok(!('styleTags' in await b.post('tracks', query)))
+  }
+  assert.equal(details, 2)
+  assert.deepEqual(b.writes, [])
 })
 
 test('推荐和公开歌单共用短时限流，原歌单与退出不受影响', async (t) => {

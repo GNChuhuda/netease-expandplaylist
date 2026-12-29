@@ -288,6 +288,28 @@
   color: var(--soft);
   font-variant-numeric: tabular-nums;
 }
+#balanceStats {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 0 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#balanceStats summary {
+  cursor: pointer;
+  padding: 10px 0;
+  line-height: 1.8;
+}
+#balanceStats summary::marker, #balanceStats strong {
+  color: #b82e27;
+}
+#balanceStats summary span {
+  display: inline-block;
+  margin-left: 16px;
+}
+#balanceStats p {
+  padding-bottom: 8px;
+}
 #pickList.rec-list .caption {
   min-width: 0;
   gap: 3px;
@@ -335,6 +357,8 @@
   #recTabs button, .rec-actions button, .rec-table { font-size: 13px; }
   .rec-actions { gap: 10px; }
   #recBulk { gap: 3px 9px; }
+  #balanceStats { padding: 0 10px; font-size: 13px; }
+  #balanceStats summary span { margin-left: 10px; }
   #batchNav {
     flex: 1 0 100%;
     justify-content: space-between;
@@ -357,4 +381,5 @@
 }
 @media (max-width: 360px) {
   #batchNav button .icon { display: none; }
+  #balanceStats strong { display: inline-block; width: 90%; }
 }
