@@ -119,6 +119,33 @@
   gap: 4px 14px;
   flex-wrap: wrap;
 }
+#prefetchBox {
+  margin-top: 12px;
+  background: var(--light-red);
+  padding: 9px 12px 12px;
+  border-radius: 10px;
+}
+#prefetchBox .rec-line {
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  gap: 4px 10px;
+}
+#prefetchToggle {
+  color: var(--active);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 30px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+#prefetchProgress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 5px;
+  accent-color: var(--active);
+}
 #scanProgress {
   flex: 1 0 100%;
   height: 6px;

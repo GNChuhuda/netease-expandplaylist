@@ -31,6 +31,7 @@ let tab
 let envelope = ''
 let sequence = 0
 let applied = 0
+let lastLogout = 0
 export function setApiAccount(user) {
   if (!user) {
     tab = undefined
@@ -108,6 +109,18 @@ export async function probeConnection(signal) {
 }
 
 export async function api(method, data = {}, signal) {
+  return request(method, data, signal, false)
+}
+
+// Public catalog lookups may overlap a foreground operation like playlist
+// creation. Their response must never replace its session or reset idle time.
+export async function prefetchSimilar(method, data, signal) {
+  if (method !== 'similar') throw new Error('后台只能预查相似歌曲。')
+  return request(method, data, signal, true)
+}
+
+async function request(method, data, signal, background) {
+  throwIfAborted(signal)
   if (window.self !== window.top || !methods.has(method))
     throw new Error('请在浏览器中单独打开拾音。')
   if (typeof API_ORIGIN !== 'string' || !workerHost.test(API_ORIGIN))
@@ -116,11 +129,13 @@ export async function api(method, data = {}, signal) {
   // in the login panel instead of aborting module evaluation.
   if (!tab) tab = newTabId()
   const requestTab = tab
+  const requestUser = accountId
   const requestId = ++sequence
   const session = envelope
   if (method === 'logout') {
     envelope = ''
     applied = requestId
+    lastLogout = requestId
   }
   let response, value, timer
   let requestSignal = signal
@@ -166,10 +181,11 @@ export async function api(method, data = {}, signal) {
     if (timer !== undefined) clearTimeout(timer)
   }
   throwIfAborted(requestSignal)
-  if (method !== 'logout' && (requestTab !== tab || requestId < applied))
+  if (method !== 'logout' && (requestTab !== tab || requestUser !== accountId ||
+    requestId < lastLogout || (!background && requestId < applied)))
     throw new DOMException('会话已结束', 'AbortError')
   const incoming = response.headers.get('X-Studio-Session')
-  if (method !== 'logout' && requestTab === tab) {
+  if (!background && method !== 'logout' && requestTab === tab) {
     if (incoming === 'clear' || [401, 409].includes(response.status)) {
       envelope = ''
       applied = requestId
@@ -190,7 +206,7 @@ export async function api(method, data = {}, signal) {
     error.status = response.status
     throw error
   }
-  if (accountId && method !== 'logout')
+  if (!background && accountId && method !== 'logout')
     document.dispatchEvent(new Event('session-request'))
   return value
 }

@@ -177,9 +177,8 @@ export async function collectEvidence({
   }
 }
 
-// Commit a complete sweep only after every readable original has a valid
-// response. Completed reads survive cancellation and transient failures,
-// while the displayed batch and its selections stay untouched.
+// Stage results separately. Even a complete background scan must not change
+// the current list when the user adjusts a filter, or disturb existing picks.
 async function completeCoverage(data, pending, { api, signal, delay = 220, onProgress = () => {} }) {
   const { originals, checked } = data
   if (!checked) return
@@ -206,8 +205,11 @@ async function completeCoverage(data, pending, { api, signal, delay = 220, onPro
     report()
   }
   throwIfAborted(signal)
+}
+
+function commitCoverage(data, pending) {
   if (!pending.length) return
-  const known = new Set(originals.flatMap(artistIds))
+  const known = new Set(data.originals.flatMap(artistIds))
   for (const row of pending) {
     data.evidence.push(row)
     if (data.continuation) rememberArtists(data.continuation.artists, known, row.seedId, row.songs)
@@ -244,6 +246,41 @@ export function createDiscovery(data) {
   let allowed
   let loading = false
   let number = 1
+  let scan
+  async function scanOriginals({ api, signal, delay, onProgress }, foreground) {
+    throwIfAborted(signal)
+    if (!data.checked) return
+    let job = scan
+    if (!job || job.controller.signal.aborted) {
+      if (data.checked.size === data.originals.length) return
+      job = { controller: new AbortController(), api, onProgress }
+      scan = job
+      // Publish the task before starting it. Even a click during the first
+      // read must join this same loop, including its in-flight request.
+      job.promise = Promise.resolve().then(() => completeCoverage(data, pending, {
+        api: (...args) => job.api(...args),
+        delay, signal: job.controller.signal,
+        onProgress(progress) {
+          job.progress = progress
+          job.onProgress?.(progress)
+        },
+      })).finally(() => {
+        if (scan === job) scan = undefined
+      })
+    } else if (foreground) {
+      job.api = api
+      job.onProgress = onProgress
+      if (job.progress) onProgress?.(job.progress)
+    }
+    const stop = () => job.controller.abort()
+    signal?.addEventListener('abort', stop, { once: true })
+    try {
+      await job.promise
+      throwIfAborted(signal)
+    } finally {
+      signal?.removeEventListener('abort', stop)
+    }
+  }
   function rank(previous, mix = previous.size > 0) {
     const seedExposure = new Map()
     for (const seed of previous.values()) seedExposure.set(seed, (seedExposure.get(seed) || 0) + 1)
@@ -300,7 +337,10 @@ export function createDiscovery(data) {
     get batch() { return batch },
     get sourceCount() { return new Set(batch.map(s => s.seedId)).size },
     get needsScan() { return !!data.checked && data.seedCount < data.originals.length },
-    get canExplore() { return this.needsScan || !!data.continuation },
+    get canExplore() { return this.needsScan || !!pending.length || !!data.continuation },
+    async prefetch(options) {
+      if (!loading) await scanOriginals(options, false)
+    },
     markDisplayed() {
       // A rank computed before the first render is not a view. Remember only
       // the variants actually shown when filters or the batch size change.
@@ -312,6 +352,7 @@ export function createDiscovery(data) {
     refresh,
     next() {
       if (loading || this.needsScan || this.filtering) return false
+      commitCoverage(data, pending)
       const previous = past()
       return advance(previous, rank(previous, true))
     },
@@ -320,8 +361,9 @@ export function createDiscovery(data) {
       throwIfAborted(signal)
       loading = true
       try {
-        await completeCoverage(data, pending, { api, signal, delay, onProgress })
+        await scanOriginals({ api, signal, delay, onProgress }, true)
         throwIfAborted(signal)
+        commitCoverage(data, pending)
         const previous = past()
         let result = rank(previous, true)
         const before = picked.size
