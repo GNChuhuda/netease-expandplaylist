@@ -1,6 +1,7 @@
 @font-face {
-  font-family: 'Zhi Mang Xing';
+  font-family: 'LXGW WenKai TC';
   src: url('./star-note.woff2') format('woff2');
+  font-weight: 700;
   font-display: swap;
 }
 .bar {
@@ -16,17 +17,13 @@
 .star-note {
   display: inline-flex;
   align-items: center;
-  color: #d5253e;
-  font: 25px/1 'Zhi Mang Xing', 'STXingkai', 'KaiTi', cursive;
-  letter-spacing: -.04em;
+  color: #c6243a;
+  font: 700 23px/1.22 'LXGW WenKai TC', 'Kaiti SC', 'KaiTi', 'Microsoft YaHei', sans-serif;
+  -webkit-text-stroke: .012em;
 }
 .star-copy {
   display: flex;
-  transform: rotate(-3deg);
-  margin-right: .06em;
-}
-.star-lead {
-  margin-right: .06em;
+  transform: rotate(-1.25deg);
 }
 .star-invite {
   position: relative;
@@ -35,7 +32,7 @@
   position: absolute;
   width: 3em;
   left: 0;
-  bottom: -.21em;
+  bottom: -.19em;
 }
 .star-arrow {
   width: 2.45em;
@@ -275,11 +272,10 @@
 }
 @media (min-width: 901px) {
   .bar:has(nav:not([hidden])) .star-note {
-    font-size: 21px;
+    font-size: 19px;
   }
   .bar:has(nav:not([hidden])) .star-copy {
     flex-direction: column;
-    transform: rotate(-3deg) translateY(-2px);
   }
   .bar:has(nav:not([hidden])) .star-lead {
     margin-left: .65em;
@@ -347,7 +343,7 @@
     min-height: 58px;
   }
   .star-note {
-    font-size: 22px;
+    font-size: 21px;
   }
   .account .profile span:not(.art) {
     max-width: 100px;
@@ -425,7 +421,7 @@
   }
 }
 @media (max-width: 570px) {
-  .star-note { font-size: clamp(17px, 5.4vw, 22px); }
+  .star-note { font-size: clamp(16px, 5.1vw, 20px); }
   .star-copy { flex-direction: column; }
   .star-lead { margin-left: .65em; font-size: 1.12em; }
   .star-arrow { width: 2em; }
