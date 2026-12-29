@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { setImmediate as flush } from 'node:timers/promises'
 import { parseHTML } from 'linkedom'
 
-test('逐批回看与补选不消耗预加载，筛选只改新批，重排清空历史但保留勾选', async t => {
+async function openHistory(t) {
   const { window, document } = parseHTML(await readFile(new URL('../web/index.html', import.meta.url), 'utf8'))
   const byId = id => document.getElementById(id)
   window.HTMLElement.prototype.scrollIntoView = () => {}
@@ -50,7 +50,11 @@ test('逐批回看与补选不消耗预加载，筛选只改新批，重排清�
   byId('excludeAlbums').checked = false
   byId('startDiscovery').click()
   await ready(10)
-  const state = cache.discovery
+  return { byId, rows, box, pick, ready, calls, state: cache.discovery }
+}
+
+test('逐批回看与补选不消耗预加载，筛选只改新批，重排清空历史但保留勾选', async t => {
+  const { byId, rows, box, pick, ready, calls, state } = await openHistory(t)
   const history = [rows()]
   for (let i = 2; i <= 4; i++) {
     await byId('nextBatch').onclick()
@@ -123,4 +127,64 @@ test('逐批回看与补选不消耗预加载，筛选只改新批，重排清�
   assert.equal(rows().length, 30)
   byId('showPicked').click()
   assert.deepEqual(rows(), picked)
+})
+
+test('批次选择器只列已看批次，直接跳转补选保留预加载，重排后重置', async t => {
+  const { byId, rows, box, pick, ready, calls, state } = await openHistory(t)
+  const menu = byId('batchJump')
+  function position(current, total) {
+    assert.equal(byId('batchPosition').textContent, current + ' / ' + total)
+    assert.equal(menu.value, String(current))
+    assert.equal(menu.disabled, total === 1)
+    assert.deepEqual([...menu.options].map(el => [el.value, el.textContent]),
+      Array.from({ length: total }, (_, i) => [String(i + 1), '第 ' + (i + 1) + ' 批']))
+  }
+  position(1, 1)
+  const history = [rows()]
+  while (history.length < 10) {
+    await byId('nextBatch').onclick()
+    await ready(10)
+    history.push(rows())
+  }
+  position(10, 10)
+  const requests = calls.length
+  async function jump(target) {
+    menu.value = String(target)
+    menu.dispatchEvent(new Event('change', { bubbles: true }))
+    await flush()
+    position(target, 10)
+    assert.deepEqual(rows(), history[target - 1])
+    assert.equal(state.preparedCount, 10)
+    assert.equal(calls.length, requests)
+  }
+  pick(4)
+  // An unavailable batch must not advance or consume the prepared songs.
+  menu.value = '11'
+  menu.dispatchEvent(new Event('change', { bubbles: true }))
+  position(10, 10)
+  assert.deepEqual(rows(), history[9])
+  assert.equal(state.preparedCount, 10)
+  await jump(3)
+  pick(1)
+  byId('showPicked').click()
+  assert.ok(menu.disabled)
+  assert.deepEqual(rows(), [history[9][4], history[2][1]])
+  byId('showBatch').click()
+  position(3, 10)
+  await jump(10)
+  assert.ok(box(4).hasAttribute('checked'))
+  await jump(3)
+  assert.ok(box(1).hasAttribute('checked'))
+  byId('latestBatch').click()
+  position(10, 10)
+  assert.deepEqual(rows(), history[9])
+  assert.equal(state.preparedCount, 10)
+  await byId('nextBatch').onclick()
+  position(11, 11)
+  assert.equal(new Set([...history.flat(), ...rows()]).size, 110)
+  assert.equal(calls.length, requests)
+  byId('firstBatch').click()
+  position(1, 1)
+  byId('showPicked').click()
+  assert.deepEqual(rows(), [history[9][4], history[2][1]])
 })
