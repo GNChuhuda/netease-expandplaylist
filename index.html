@@ -267,7 +267,14 @@
           </select>
         </label>
         <article id="guidePage" tabindex="0" aria-label="手册正文"><section class="guide-chapter" aria-labelledby="topic-0" >
-      <h3 id="topic-0">快速上手</h3><p>拾音会找到原歌单中每首歌所属的专辑，把这些专辑里的其他歌曲列为候选，按网易云歌曲 ID 去重。你可以收下全部曲目，也可以只挑几首。<strong>只有点击「确认创建」才会在网易云音乐里新建歌单，原歌单保持不变。</strong></p>
+      <h3 id="topic-0">快速上手</h3><p>用网易云音乐 App <button class="guide-ref" data-topic="1">扫码登录</button>后，先选模式，再选歌单。你可以补全整张专辑、只挑几首歌，或从相似歌曲中发现新歌手。<strong>只有点「确认创建」才会新建歌单，原歌单保持不变。</strong></p>
+<figure class="guide-figure" data-shape="wide">
+          <button type="button" aria-haspopup="dialog" aria-controls="guideZoom">
+            <img loading="lazy" decoding="async" src="./guide-choose.png" width="1650" height="1173" alt="扫码版主页，左侧选中「海风来信」，右侧可填写新名称并设置可见范围">
+            <span><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>查看大图</span>
+          </button>
+          <figcaption>用示例歌单「海风来信」演示。实际操作时，请选自己的歌单。</figcaption>
+        </figure>
 <table>
 <thead>
 <tr>
@@ -310,7 +317,7 @@
 </section>
 <section class="guide-chapter" aria-labelledby="topic-2" hidden>
       <h3 id="topic-2">全部扩展</h3><ol>
-<li>选择「全部扩展」，点选一张原歌单。在「扩展设置」中核对封面和歌单名。</li>
+<li>选择「全部扩展」，点选一张原歌单。在「扩展设置」中核对封面和歌单名。拾音会按原曲查找所属专辑，用网易云歌曲 ID 去重。</li>
 <li>填写「新歌单名称」，最多 40 个字符。选择「仅自己可见」或「公开」。小屏幕可点「扩展设置」跳到设置区。</li>
 <li>点「预览扩展结果」。拾音会先读取原曲，再逐张收集专辑里的歌曲。分析期间可以点「取消分析」，不会创建歌单。</li>
 <li>查看「原有歌曲」「关联专辑」「新增歌曲」和「扩展后」的数量。点「仅看新增」可快速检查补充的曲目。</li>
@@ -325,6 +332,15 @@
 <li>切到「自选歌曲」，选一张歌单。分析会自动开始。如果刚才已经手动选过歌单，可能会直接展开这张歌单。要改选来源，点「换个歌单」。</li>
 <li>等待出现曲目列表。首次进入时默认 <strong>已选 0 首</strong>，原曲也需要勾选。点击曲目行或复选框即可选择，再点一次取消。</li>
 <li>用「全部」「原曲」「新增」「已选」筛选，或搜索歌名、歌手、专辑。多个关键词可用空格分隔。翻页和更换筛选条件会保留勾选。</li>
+</ol>
+<figure class="guide-figure" data-shape="wide">
+          <button type="button" aria-haspopup="dialog" aria-controls="guideZoom">
+            <img loading="lazy" decoding="async" src="./guide-pick.png" width="1650" height="881" alt="自选歌曲的「新增」列表中勾选了《海边剧场》和《霓虹站台》，右侧显示将加入 4 首">
+            <span><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>查看大图</span>
+          </button>
+          <figcaption>之前已全选 2 首原曲，再勾选 2 首新增，合计 4 首。</figcaption>
+        </figure>
+<ol start="4">
 <li>清除搜索框里的文字，点「已选」核对完整清单。确认已选数量，在「扩展设置」里填写新歌单名称，检查可见范围。</li>
 <li>点「预览已选歌曲」。如需调整，点「继续选歌」。预览的「已选歌曲」数量就是计划写入的数量。</li>
 </ol>
@@ -352,13 +368,22 @@
 <td>取消整张候选歌单的全部勾选，包括当前看不到的歌曲</td>
 </tr>
 </tbody></table>
-<h4>怎样保留原曲并只加两首新歌</h4><p>假设列表有 12 首原曲和 38 首新增歌曲。清空搜索框，在「原曲」里勾上「全选结果」，再切到「新增」勾选两首。现在点「已选」，应看到 <strong>14 首</strong>。如果只想要那两首新歌，可以在「原曲」里取消全选，再核对已选数量为 <strong>2 首</strong>。</p>
+<h4>怎样保留原曲并只加两首新歌</h4><p>以上图的「海风来信」为例，清空搜索框，在「原曲」里勾上「全选结果」，再切到「新增」勾选《海边剧场》和《霓虹站台》。点「已选」，应看到 <strong>4 首</strong>。如果只想要这两首新歌，可以在「原曲」里取消全选，再核对已选数量为 <strong>2 首</strong>。</p>
 </section>
 <section class="guide-chapter" aria-labelledby="topic-4" hidden>
       <h3 id="topic-4">智能推荐</h3><p>此功能在网页版扫码登录后可用。默认只根据你选的歌单推荐。「歌单外歌手」指原歌单中未出现的歌手，可能是你早就听过的歌手。</p>
 <ol>
 <li>选「智能推荐」，点击想参考的歌单，进入设置。<strong>点「开始智能推荐」之前，网页不会为推荐查询原曲、候选歌曲或账号记录。</strong></li>
 <li>拖动「探索程度」，靠左偏向熟悉的歌手，靠右增加新歌手的权重。可选每批 <strong>10、30、50 或 100 首</strong>。原曲始终排除，默认「跳过原专辑」。可勾选「只看原歌单外的歌手」，也可在「按我的账号排除」里选择过滤条件。</li>
+</ol>
+<figure class="guide-figure" data-shape="square">
+          <button type="button" aria-haspopup="dialog" aria-controls="guideZoom">
+            <img loading="lazy" decoding="async" src="./guide-discover.png" width="1109" height="1047" alt="智能推荐设置，每批 30 首，已开启「跳过原专辑」和「均衡发现」，四项账号过滤均关闭">
+            <span><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>查看大图</span>
+          </button>
+          <figcaption>均衡发现示例，目标为新歌 70%、低热度 60%。</figcaption>
+        </figure>
+<ol start="3">
 <li>点「开始智能推荐」。拾音先读取你勾选的账号记录，读取失败时会停在设置页。你可以重试，或取消相应勾选后再开始。首批最多参考 12 首代表曲，在浏览器里先筛选全部首轮候选，再去重、排序。符合条件的歌可能少于设定数量。</li>
 <li>勾选喜欢的歌，或点「全选本批」，再点「换一批」继续选。点「已选」可核对跨批选中的所有歌曲。要移除某首歌，直接取消勾选，或在「已选」中取消。</li>
 <li>默认只创建勾选的推荐歌曲。想在原曲基础上加歌，在扩展设置里勾选「同时保留原曲」。点「预览推荐歌单」，核对后再点「确认创建」。原歌单不会改变。</li>
@@ -450,6 +475,15 @@
 <section class="guide-chapter" aria-labelledby="topic-5" hidden>
       <h3 id="topic-5">创建与备份</h3><ol>
 <li>在预览窗口核对<strong>新歌单名、可见范围、最终曲目数</strong>。确认后点一次「确认创建」。</li>
+</ol>
+<figure class="guide-figure" data-shape="square">
+          <button type="button" aria-haspopup="dialog" aria-controls="guideZoom">
+            <img loading="lazy" decoding="async" src="./guide-preview.png" width="945" height="966" alt="「海风来信 · 自选版」的预览显示仅自己可见，2 首原曲加 2 首新增，底部可继续选歌或确认创建">
+            <span><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>查看大图</span>
+          </button>
+          <figcaption>自选示例共 4 首。想调整曲目，点「继续选歌」返回。</figcaption>
+        </figure>
+<ol start="2">
 <li>等待「歌单已创建」。每批最多添加 100 首，写入过程中请勿刷新、关页或重复点击。完成后点「查看歌单」，也可以在网易云音乐 App 中核对。</li>
 <li>需要备份时，在结果窗口或「扩展记录」中点「JSON」或「TXT」。先下载，再退出。当前页面最多显示最近 20 条创建记录。</li>
 <li>点击右上角头像，选择「退出登录」。已创建的歌单会保留在网易云音乐里。</li>
@@ -556,6 +590,14 @@
           <button id="guideNext">下一节</button>
         </div>
       </footer>
+    </dialog>
+    <dialog id="guideZoom" aria-labelledby="guideZoomTitle">
+      <header>
+        <h2 id="guideZoomTitle">操作示例</h2>
+        <button id="guideScale" type="button" aria-controls="guideCanvas">放大</button>
+        <button id="guideZoomClose" class="icon-btn" type="button" aria-label="关闭大图" autofocus><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </header>
+      <div id="guideCanvas" tabindex="0" role="region" aria-label="示例图片"></div>
     </dialog>
   </body>
 </html>
