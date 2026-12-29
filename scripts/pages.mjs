@@ -11,7 +11,7 @@ const online = [
   'logo.svg', 'picker.mjs', 'preview.mjs', 'record.svg', 'selection.mjs',
   'studio.css', 'studio.mjs', 'ui.mjs', 'guide.mjs', 'guide.css',
   'recommend.mjs', 'evaluation.mjs', 'discovery.mjs', 'discover-view.mjs', 'discover.css',
-  'filter-state.mjs',
+  'filter-state.mjs', 'star-note.woff2', 'star-note-OFL.txt',
 ]
 const offline = [
   'covers.png', 'demo.mjs', 'example.library.json', 'expand.mjs', 'icons.mjs',

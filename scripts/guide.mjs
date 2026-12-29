@@ -49,7 +49,17 @@ export function withGuide(template, markdown, offline = false) {
       <h3 id="topic-${i}">${title}</h3>${content}</section>`
   }).join('\n')
   const headerLink = `<a class="project-star" ${repoLink} title="喜欢拾音？去 GitHub 点个 Star 收藏" aria-label="在 GitHub 查看拾音仓库，喜欢的话点个 Star 收藏（新标签页）">
-      <span>GitHub</span>${star}Star</a>`
+      <span class="star-note" aria-hidden="true">
+        <span class="star-copy">
+          <span class="star-lead">喜欢拾音？</span>
+          <span>开源代码在这，<span class="star-invite">来收藏！<svg viewBox="0 0 80 9" fill="currentColor"><path d="M1 7Q29 -1 77 3Q81 4 78 5Q37 3 2 9Z"/></svg></span></span>
+        </span>
+        <svg class="star-arrow" viewBox="0 0 66 36" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 23C15 33 36 32 33 15C31 4 17 11 25 22C32 31 48 25 62 11M49 13Q57 13 63 10Q61 17 60 24"/>
+        </svg>
+      </span>
+      <span class="star-badge"><span class="star-source">GitHub</span>${star}Star</span>
+    </a>`
   const reader = `
     <dialog id="userGuide" aria-labelledby="guideTitle" data-start="${offline ? titles.indexOf('离线练习') : 0}">
       <header>

@@ -1,4 +1,47 @@
+@font-face {
+  font-family: 'Zhi Mang Xing';
+  src: url('./star-note.woff2') format('woff2');
+  font-display: swap;
+}
+.bar {
+  gap: min(2.5vw, 32px);
+}
+.account {
+  gap: min(1.4vw, 18px);
+}
 .project-star {
+  gap: 6px;
+  white-space: nowrap;
+}
+.star-note {
+  display: inline-flex;
+  align-items: center;
+  color: #d5253e;
+  font: 25px/1 'Zhi Mang Xing', 'STXingkai', 'KaiTi', cursive;
+  letter-spacing: -.04em;
+}
+.star-copy {
+  display: flex;
+  transform: rotate(-3deg);
+  margin-right: .06em;
+}
+.star-lead {
+  margin-right: .06em;
+}
+.star-invite {
+  position: relative;
+}
+.star-invite svg {
+  position: absolute;
+  width: 3em;
+  left: 0;
+  bottom: -.21em;
+}
+.star-arrow {
+  width: 2.45em;
+  margin-top: .25em;
+}
+.star-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -9,9 +52,8 @@
   font-size: 14px;
   font-weight: 600;
   color: #35353a;
-  white-space: nowrap;
 }
-.project-star span {
+.star-source {
   padding-right: 10px;
   margin-right: 4px;
   border-right: 1px solid #e3e3e6;
@@ -24,7 +66,8 @@
   fill: #ffda70;
   stroke-width: 1.6;
 }
-.project-star:hover {
+.project-star:hover .star-badge,
+.project-star:focus-visible .star-badge {
   border-color: #d7b275;
   background-color: #fffaef;
 }
@@ -230,14 +273,27 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 1020px) {
+@media (min-width: 901px) {
+  .bar:has(nav:not([hidden])) .star-note {
+    font-size: 21px;
+  }
+  .bar:has(nav:not([hidden])) .star-copy {
+    flex-direction: column;
+    transform: rotate(-3deg) translateY(-2px);
+  }
+  .bar:has(nav:not([hidden])) .star-lead {
+    margin-left: .65em;
+    font-size: 1.12em;
+  }
+}
+@media (max-width: 1280px) {
   .bar {
     gap: 22px;
   }
   .account {
     gap: 12px;
   }
-  .project-star {
+  .star-badge {
     padding: 0 9px;
   }
   .account .profile span:not(.art) {
@@ -247,8 +303,8 @@
     gap: 18px;
   }
 }
-@media (max-width: 850px) {
-  .project-star span {
+@media (max-width: 1140px) {
+  .account .help span, .account .divide {
     display: none;
   }
   .account .help {
@@ -256,9 +312,55 @@
     min-height: 36px;
   }
 }
+@media (min-width: 901px) and (max-width: 1080px) {
+  .account .profile span:not(.art) {
+    max-width: 56px;
+  }
+  .bar {
+    gap: 14px;
+  }
+}
+@media (min-width: 901px) and (max-width: 960px) {
+  .account .profile span:not(.art) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .bar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 0 14px;
+    padding-top: 12px;
+  }
+  .bar:has(nav[hidden]) {
+    padding-bottom: 0;
+  }
+  .bar .account {
+    display: contents;
+  }
+  .account .help {
+    margin-left: auto;
+  }
+  .bar .project-star {
+    order: 1;
+    flex-basis: 100%;
+    min-height: 58px;
+  }
+  .star-note {
+    font-size: 22px;
+  }
+  .account .profile span:not(.art) {
+    max-width: 100px;
+  }
+}
+@media (min-width: 681px) and (max-width: 900px) {
+  .bar nav {
+    height: 44px;
+    margin-left: 18px;
+  }
+}
 @media (max-width: 680px) {
-  .bar { gap: 0; }
-  .account { gap: 8px; }
+  .bar { column-gap: 8px; }
   #userGuide {
     width: 96vw;
     height: 93dvh;
@@ -322,6 +424,13 @@
     padding: 0 6px;
   }
 }
+@media (max-width: 570px) {
+  .star-note { font-size: clamp(17px, 5.4vw, 22px); }
+  .star-copy { flex-direction: column; }
+  .star-lead { margin-left: .65em; font-size: 1.12em; }
+  .star-arrow { width: 2em; }
+  .bar .project-star { min-height: 66px; }
+}
 @media (max-width: 440px) {
   .account .profile span:not(.art), .session-badge {
     display: none;
@@ -329,9 +438,24 @@
   .account .login { padding: 0 9px; }
   .bar .brand { gap: 5px; }
 }
+@media (max-width: 440px), (min-width: 901px) and (max-width: 1080px) {
+  .star-badge {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0 4px;
+    padding: 4px 8px;
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .star-source {
+    grid-column: 1 / -1;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    text-align: center;
+  }
+}
 @media (max-width: 355px) {
-  .project-star { padding: 0 5px; }
-  .account { gap: 3px; }
   .account .login { font-size: 12px; padding: 0 6px; }
   #userGuide footer { justify-content: center; }
   .guide-pager { margin-inline: auto; }
