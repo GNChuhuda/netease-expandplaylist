@@ -117,6 +117,51 @@
 }
 #recBulk {
   gap: 4px 14px;
+  flex-wrap: wrap;
+}
+#recNotice:not(:empty) {
+  flex-basis: 100%;
+  color: var(--soft);
+  font-size: 13px;
+  padding-bottom: 5px;
+}
+#recManual {
+  margin-top: 10px;
+  color: var(--soft);
+  font-size: 13px;
+}
+#clearManual {
+  color: var(--active);
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.rec-row {
+  display: flex;
+  align-items: center;
+}
+#pickList .rec-row label {
+  flex: 1;
+  min-width: 0;
+  padding-right: 6px;
+}
+.rec-hide {
+  font-size: 13px;
+  min-height: 42px;
+  padding: 0 14px 0 5px;
+  white-space: nowrap;
+}
+#recHideChoices {
+  display: grid;
+  gap: 10px;
+  padding: 6px 2px;
+}
+#recHideChoices button {
+  padding: 10px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: flex-start;
+  text-align: left;
 }
 #recBulk .subtle {
   color: #b82e27;

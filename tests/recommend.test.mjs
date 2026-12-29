@@ -216,3 +216,28 @@ test('不同来源的同一首歌只要有一次命中屏蔽歌手，就不会�
   assert.deepEqual(ids(rank([...evidence].reverse(), { exclusions })), [11])
   assert.deepEqual(ids(rank(evidence)), [10, 11])
 })
+
+test('从可查播放歌曲补齐歌手，红心、单曲排除不误伤其他歌，缺失合作歌手时保守排除', () => {
+  const evidence = [similar(1, song(20, 4), song(21, 4), song(22, 5), song(23, 5),
+    { ...song(24, 6), creditsIncomplete: true }, song(25, 2), song(26, 7))]
+  const exclusions = {
+    requireArtist: true, artistIds: new Set(), listeningIds: new Set([2, 20]), songIds: new Set([2, 20, 22]),
+  }
+  assert.deepEqual(ids(rank(evidence, { exclusions })), [23, 26])
+  assert.equal(exclusions.artistIds.size, 0)
+  assert.deepEqual(ids(rank(evidence, { exclusions: { songIds: [20, 22] } })).sort(), [21, 23, 24, 25, 26])
+  assert.ok(!ids(rank(evidence, { onlyNewArtists: true })).includes(24))
+})
+
+test('账号排除或前一批出现的歌会拦住可识别的同歌手版本，不拦其他歌手同名曲', () => {
+  const evidence = [similar(1, song(8, 4, 8, '月色（Live）'), song(9, 5, 9, '月色'), song(10, 4, 10, '月色'))]
+  assert.deepEqual(ids(rank(evidence, { seenIds: [10] })), [9])
+  assert.deepEqual(ids(rank(evidence, { exclusions: { songIds: [10] } })), [9])
+})
+
+test('相关歌单后页的第一首沿用全歌单名次', () => {
+  const first = { kind: 'related', seedId: 1, sourceId: 50, songs: [song(10)] }
+  const later = { ...first, offset: 40, songs: [song(9)] }
+  assert.deepEqual(ids(rank([later, first])), [10, 9])
+  assert.equal(baselineRecommendations({ originals, evidence: [later] }).songs[0].score, 1 / 101)
+})

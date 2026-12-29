@@ -34,10 +34,17 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   const calls = []
   const scopes = []
   let excludedId
+  let supplement = false
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const method = new URL(url).pathname.slice(5)
-    const { id } = JSON.parse(options.body)
+    const { id, publicOnly, offset, limit } = JSON.parse(options.body)
     calls.push(method)
+    if (supplement && method === 'related') return Response.json({ playlists: [{ id: 800 }] })
+    if (method === 'tracks' && publicOnly) {
+      assert.equal(id, 800)
+      const songs = Array.from({ length: limit }, (_, i) => song(900 + offset + i))
+      return Response.json({ songs, total: 200, nextOffset: offset + songs.length })
+    }
     if (method === 'exclusions') {
       const { scope } = JSON.parse(options.body)
       scopes.push(scope)
@@ -80,13 +87,39 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   assert.ok(byId('pickList'), [byId('picker').textContent, byId('modeHint').textContent, calls].join(' '))
   assert.equal(byId('pickList').children.length, 30)
   assert.ok(byId('preview').disabled)
+  const visible = () => [...byId('pickList').querySelectorAll('strong')].map(el => el.textContent)
+  const firstBatch = visible()
+  const displayed = new Set(firstBatch)
+  for (const choice of ['song', '0']) {
+    const title = firstBatch[0]
+    byId('pickList').querySelector('.rec-hide').click()
+    assert.equal(byId('modalTitle').textContent, '听过了')
+    byId('recHideChoices').querySelector('[data-choice="' + choice + '"]').click()
+    assert.equal(modal.open, false)
+    assert.equal(byId('recManual').hidden, false)
+    assert.ok(!visible().includes(title))
+    for (const name of visible()) displayed.add(name)
+    byId('clearManual').click()
+    assert.deepEqual(visible(), firstBatch)
+  }
+  assert.deepEqual(scopes, [])
   const initial = byId('pickList').querySelector('strong').textContent
   const box = byId('pickList').querySelector('input')
   box.checked = true
   box.dispatchEvent(new window.Event('change', { bubbles: true }))
   assert.equal(byId('preview').disabled, false)
   byId('nextBatch').click()
-  assert.doesNotMatch(byId('pickList').textContent, new RegExp(initial + '歌手'))
+  assert.ok(byId('preview').disabled && byId('evaluate').disabled)
+  assert.equal(byId('stopBatch').hidden, false)
+  byId('stopBatch').click()
+  await runRequests()
+  assert.deepEqual(visible(), firstBatch)
+  assert.match(byId('recNotice').textContent, /已取消/)
+  byId('nextBatch').click()
+  await runRequests()
+  assert.equal(displayed.size, 31) // one extra song appeared while a manual exclusion was on
+  assert.ok(visible().every(name => !displayed.has(name)))
+  assert.equal(visible().length, 50 - displayed.size)
   byId('showPicked').click()
   assert.equal(byId('pickList').querySelector('strong').textContent, initial)
   byId('evaluate').click()
@@ -128,7 +161,35 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   assert.match(byId('recCoverage').textContent, /未更改/)
   assert.ok(control('likes').checked && control('artists').checked && control('heard').checked)
   assert.deepEqual(scopes, ['listening', 'likes', 'albums'])
-  assert.equal(byId('pickList').children.length, 30)
+  assert.ok(visible().every(name => !displayed.has(name)))
+  assert.equal(visible().length, 50 - displayed.size)
+  byId('firstBatch').click()
+  assert.equal(visible().length, 30)
+  assert.ok(!visible().includes(initial))
+  assert.ok(byId('recLimit').querySelector('option[value="100"]'))
+  byId('recLimit').value = '100'
+  byId('recLimit').onchange()
+  assert.equal(visible().length, 47)
+  supplement = true
+  byId('nextBatch').click()
+  await runRequests()
+  assert.equal(visible().length, 80)
+  assert.ok(visible().every(name => Number(name.slice(2)) >= 900))
+  byId('firstBatch').click()
+  assert.equal(visible().length, 100)
+  byId('recAll').checked = true
+  byId('recAll').onchange()
+  byId('nextBatch').click()
+  await runRequests()
+  assert.equal(visible().length, 100)
+  byId('recAll').checked = true
+  byId('recAll').onchange()
+  assert.equal(byId('showPicked').textContent, '已选 200')
+  byId('pickList').querySelector('.rec-hide').click()
+  byId('recHideChoices').querySelector('[data-choice="song"]').click()
+  assert.equal(byId('showPicked').textContent, '已选 199')
+  assert.match(byId('recNotice').textContent, /取消勾选 1 首/)
+  assert.deepEqual(scopes, ['listening', 'likes', 'albums'])
   location.hash = '#history'
   events.hashchange()
   assert.equal(byId('recFilters'), null)
@@ -137,6 +198,7 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   byId('playlists').querySelector('[data-index]').click()
   await flush()
   assert.equal(byId('recCoverage').textContent, '')
+  assert.equal(byId('recManual').hidden, true)
   assert.ok(!control('likes').checked)
   document.querySelector('[data-mode="full"]').click()
   document.querySelector('[data-mode="discover"]').click()

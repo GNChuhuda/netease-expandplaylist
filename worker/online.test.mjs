@@ -441,7 +441,7 @@ test('推荐只传必要元数据，匿名响应的 Cookie 和拒绝访问都不
   }
   const expected = {
     id: 123, name: '测试歌曲', artist: '歌手 / 合作歌手', artists: [{ id: 8, name: '歌手' }],
-    albumId: 61, album: '测试专辑', cover: '',
+    creditsIncomplete: true, albumId: 61, album: '测试专辑', cover: '',
   }
   const guestCookies = ['MUSIC_U=visitor', '__csrf=visitor']
   b.api.simi_song = (query) => {
@@ -474,6 +474,25 @@ test('推荐只传必要元数据，匿名响应的 Cookie 和拒绝访问都不
   await b.deny('similar', { id: 3 }, {}, 429)
   assert.equal((await b.post('playlists')).playlists[0].id, 7)
   assert.deepEqual(b.writes, [])
+})
+
+test('候选歌手信息缺失、无效或被截断时标记不完整，完整信息不加标记', async () => {
+  const b = browser()
+  await b.login()
+  const singer = { id: 4, name: '歌手' }
+  const credits = Array.from({ length: 21 }, (_, i) => ({ id: i + 1, name: '歌手' + i }))
+  b.api.simi_song = () => ok({ songs: [
+    { id: 2, name: '无歌手' },
+    { id: 3, name: '无效编号', ar: [singer, { id: 0, name: '合作歌手' }] },
+    { id: 4, name: '无名称', ar: [singer, { id: 5 }] },
+    { id: 5, name: '超出上限', ar: credits },
+    { id: 6, name: '完整', ar: credits.slice(0, 20) },
+    { id: 7, name: '备用字段', ar: [], artists: [singer] },
+  ] })
+  const { songs } = await b.post('similar', { id: 1 })
+  assert.deepEqual(songs.map(s => s.creditsIncomplete), [true, true, true, true, undefined, undefined])
+  assert.equal(songs[3].artists.length, 20)
+  assert.deepEqual(songs[5].artists, [singer])
 })
 
 test('推荐候选条数和字段有上限，包含失效条目时仍可返回有效结果', async () => {
@@ -587,17 +606,44 @@ test('听歌记录只返回排序后的歌曲与歌手 ID，不暴露原始排�
       { data: { id: 7, artists: [{ id: 4 }] } },
     ] } })
   }
+  const rankings = []
   b.api.user_record = ({ uid, type, cookie }) => {
-    assert.deepEqual([uid, type, cookie.MUSIC_U], [42, 0, 'login-secret-42'])
+    rankings.push([uid, type, cookie.MUSIC_U])
+    if (type === 1) return ok({ weekData: [
+      { playCount: 3, song: { id: 7, ar: [{ id: 4 }] } },
+      { playCount: 2, song: { id: 6, ar: [{ id: 2, name: 'private' }] } },
+    ] })
     return ok({ allData: [
       { playCount: 9, score: 13, song: { id: 5, artists: [{ id: 1, name: 'private' }] } },
       { song: { id: 7, ar: [{ id: '4' }] } },
     ] })
   }
   assert.deepEqual(await b.post('exclusions', { scope: 'listening' }), {
-    songIds: [5, 7, 8], artistIds: [1, 3, 4], albumIds: [], partial: false,
+    songIds: [5, 6, 7, 8], artistIds: [1, 2, 3, 4], albumIds: [], partial: false,
   })
+  assert.deepEqual(rankings, [[42, 0, 'login-secret-42'], [42, 1, 'login-secret-42']])
   assert.deepEqual(b.writes, [])
+})
+
+test('周榜单独可读时保留有效 ID，排名和参与歌手都受限，授权和限流失败不降级', async () => {
+  const b = browser()
+  await b.login()
+  const payload = { scope: 'listening' }
+  b.api.record_recent_song = () => ok({ data: { list: [{ resourceId: 3000, data: { id: 0 } }] } })
+  const weekData = Array.from({ length: 1001 }, (_, i) => ({ song: {
+    id: i + 1, ar: Array.from({ length: 21 }, (_, j) => ({ id: j + 1 })),
+  } }))
+  b.api.user_record = ({ type }) => type === 1 ? ok({ weekData }) : ok({ allData: null })
+  const data = await b.post('exclusions', payload)
+  assert.equal(data.partial, true)
+  assert.equal(data.songIds.length, 1001)
+  assert.ok(!data.songIds.includes(1001))
+  assert.ok(data.songIds.includes(3000))
+  assert.equal(data.artistIds.length, 20)
+  for (const [code, status] of [[509, 429], [301, 401]]) {
+    b.api.user_record = ({ type }) => type === 1 ? ok({ code }) : ok({ allData: [] })
+    await b.deny('exclusions', payload, {}, status)
+  }
 })
 
 test('听歌记录部分缺失会提示，全部不可读时报错，会话失效或限流时停止查询', async () => {
@@ -691,7 +737,7 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
     ['https://music.163.com/weapi/discovery/simiPlaylist', { code: 200, playlists: [] }],
     ['https://music.163.com/weapi/artist/top/song', { code: 200, songs: [] }],
     ['https://music.163.com/weapi/play-record/song/list', { code: 200, data: { list: [] } }],
-    ['https://music.163.com/weapi/v1/play/record', { code: 200, allData: [] }],
+    ['https://music.163.com/weapi/v1/play/record', { code: 200, allData: [], weekData: [] }],
     ['https://interface.music.163.com/eapi/song/like/get', { code: 200, ids: [] }],
     ['https://music.163.com/weapi/album/sublist', { code: 200, data: [] }],
     ['https://music.163.com/weapi/playlist/create', { code: 200, id: 50 }],
@@ -755,5 +801,6 @@ test('实际 Worker 入口与请求适配器只访问固定接口，隔离浏览
   assert.deepEqual(await invoke('add', { id: 50, ids: [1, 5] }), {})
   assert.deepEqual(await invoke('logout'), {})
   assert.equal(session, 'clear')
-  assert.deepEqual(calls, [...fake.keys()])
+  const rankingUrl = 'https://music.163.com/weapi/v1/play/record'
+  assert.deepEqual(calls, [...fake.keys()].flatMap(url => url === rankingUrl ? [url, url] : [url]))
 })

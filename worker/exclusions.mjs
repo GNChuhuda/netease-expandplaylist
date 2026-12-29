@@ -20,20 +20,21 @@ const total = data => [data?.count, data?.total].find(n => Number.isSafeInteger(
 
 async function listening(get, uid, songs, artists) {
   let partial = false
-  // Use the two feeds independently, but process session updates in order.
+  // Query recent plays and both rankings in order to retain session updates.
   // A missing feed is recoverable. A rejected session or rate limit is not.
-  for (const recent of [true, false]) {
+  for (const [field, type] of [['list'], ['allData', 0], ['weekData', 1]]) {
+    const recent = field === 'list'
     let data
     try {
       data = recent
         ? (await get('record_recent_song', { limit: recentLimit })).data
-        : await get('user_record', { uid, type: 0 })
+        : await get('user_record', { uid, type })
     } catch (error) {
       if ([401, 409, 429].includes(error?.status)) throw error
       partial = true
       continue
     }
-    const rows = recent ? data?.list : data?.allData
+    const rows = data?.[field]
     if (!Array.isArray(rows)) {
       partial = true
       continue
@@ -42,7 +43,7 @@ async function listening(get, uid, songs, artists) {
     if (rows.length > cap || more(data) || total(data) > rows.length) partial = true
     for (const row of rows.slice(0, cap)) {
       const track = recent ? row?.data : row?.song
-      const id = track?.id ?? (recent ? row?.resourceId : null)
+      const id = recent && !validId(track?.id) ? row?.resourceId : track?.id
       if (!add(songs, id)) {
         partial = true
         continue

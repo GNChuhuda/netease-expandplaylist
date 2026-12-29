@@ -1,5 +1,5 @@
 import { readOriginals, throwIfAborted, wait } from './expand.mjs'
-import { chooseSeeds, isExcluded, rankRecommendations } from './recommend.mjs'
+import { chooseSeeds, rankBatch } from './recommend.mjs'
 import { evaluateCase, splitAlbums } from './evaluation.mjs'
 
 const valid = id => Number.isSafeInteger(Number(id)) && Number(id) > 0
@@ -28,18 +28,25 @@ function timed(api) {
 }
 
 export async function collectEvidence({
-  originals, sourceId, api, signal, onProgress = () => {}, delay = 220,
+  originals, sourceId, api, signal, onProgress = () => {}, delay = 220, continuation,
 }) {
-  const seeds = chooseSeeds(originals, 12)
+  // Work on a copy so a cancelled or rate-limited refill can be retried.
+  const plan = continuation ? structuredClone(continuation) : {
+    sourceId: Number(sourceId), round: 0, similarCount: 0, relatedCount: 0,
+    artists: new Map(), related: new Map(), pages: new Map(), queried: new Set(),
+  }
+  const { artists, related, pages, queried } = plan
+  const maximum = continuation ? 10 : 23
+  const seeds = chooseSeeds(originals, continuation ? plan.similarCount + 6 : 12)
+  const fresh = seeds.slice(plan.similarCount)
+  const search = seeds.slice(plan.relatedCount, plan.relatedCount + (continuation ? 1 : 3))
   const evidence = []
   const known = new Set(originals.flatMap(artistIds))
-  const artists = new Map()
-  const related = new Map()
   let attempts = 0
   let failed = 0
   const errorsByMethod = new Map()
   const retriever = timed(api)
-  const total = seeds.length + 11
+  const total = continuation ? maximum : seeds.length + 11
   async function get(method, details, field, label) {
     throwIfAborted(signal)
     if (errorsByMethod.get(method) >= 3) return []
@@ -49,6 +56,12 @@ export async function collectEvidence({
       const result = await retriever(method, details, signal)
       throwIfAborted(signal)
       if (!Array.isArray(result?.[field])) throw new Error('推荐来源返回的数据不完整')
+      if (method === 'tracks') {
+        const next = result.nextOffset ?? details.offset + result.songs.length
+        const total = result.total ?? (result.songs.length === details.limit ? next + 1 : next)
+        if (Number.isSafeInteger(next) && next > details.offset && next <= details.offset + details.limit &&
+            next < total && next < 200) pages.set(details.id, next)
+      }
       return result[field].filter(s => valid(s?.id))
     } catch (error) {
       throwIfAborted(signal)
@@ -60,11 +73,12 @@ export async function collectEvidence({
       return []
     }
   }
-  function add(kind, seedId, sourceId, songs) {
-    if (songs.length) evidence.push({ kind, seedId: Number(seedId), sourceId, songs })
+  function add(kind, seedId, sourceId, songs, offset = 0) {
+    if (songs.length) evidence.push({ kind, seedId: Number(seedId), sourceId, songs, ...(offset ? { offset } : {}) })
   }
-  // At most 23 serial lookups per run. No audio, lyrics or unbounded album scans.
-  for (const seed of seeds) {
+  // First pass stays identical for the evaluation. Subsequent passes can
+  // look beyond the first twelve seeds, without re-reading the originals.
+  for (const seed of fresh) {
     const id = Number(seed.id)
     const songs = await get('similar', { id }, 'songs', '寻找相似歌曲')
     add('similar', id, id, songs)
@@ -76,38 +90,57 @@ export async function collectEvidence({
       }
     }
   }
-  for (const seed of seeds.slice(0, 3)) {
+  for (const seed of search) {
     const lists = await get('related', { id: Number(seed.id) }, 'playlists', '寻找相关公开歌单')
     for (const list of lists) {
       const id = Number(list.id)
-      if (id === Number(sourceId)) continue
+      if (id === plan.sourceId) continue
       if (!related.has(id)) related.set(id, new Set())
       related.get(id).add(Number(seed.id))
     }
   }
   // One contribution per actual source; keep links to its different seeds.
-  const strongest = map => [...map].sort((a, b) => b[1].size - a[1].size).slice(0, 3)
-  for (const [id, ids] of strongest(related)) {
-    const songs = await get('tracks', { id, limit: 40, offset: 0, publicOnly: true },
+  const strongest = map => [...map].sort((a, b) => b[1].size - a[1].size)
+  // Read the next page of the first three lists before rotating through
+  // other related playlists. A null offset marks an exhausted source.
+  const pending = strongest(related).filter(([id]) => pages.get(id) !== null)
+  const priority = id => pages.get(id) === 40 ? 0 : pages.has(id) ? 2 : 1
+  pending.sort(([a], [b]) => priority(a) - priority(b))
+  for (const [id, ids] of pending.slice(0, 3)) {
+    const offset = pages.get(id) ?? 0
+    pages.set(id, null)
+    const limit = continuation ? Math.min(80, 200 - offset) : 40
+    const songs = await get('tracks', { id, limit, offset, publicOnly: true },
       'songs', '从公开歌单中寻找交集')
-    for (const seedId of ids) add('related', seedId, id, songs)
+    for (const seedId of ids) add('related', seedId, id, songs, offset)
   }
-  for (const [id, ids] of strongest(artists)) {
+  const nextArtists = strongest(artists).filter(([id]) => !queried.has(id))
+  for (const [id, ids] of nextArtists.slice(0, Math.min(3, maximum - attempts))) {
+    queried.add(id)
     const songs = await get('popular', { id }, 'songs', '探索相似歌曲的歌手')
     for (const seedId of ids) add('artist', seedId, id, songs)
   }
-  const familiar = new Set()
-  for (const seed of seeds) {
+  let familiarCount = 0
+  for (const seed of continuation ? [] : seeds) {
     const id = artistIds(seed)[0]
-    if (!id || familiar.has(id)) continue
-    familiar.add(id)
+    if (!id || queried.has(id)) continue
+    queried.add(id)
     const songs = await get('popular', { id }, 'songs', '寻找熟悉歌手的其他作品')
     add('popular', seed.id, id, songs)
-    if (familiar.size === 2) break
+    if (++familiarCount === 2) break
   }
   throwIfAborted(signal)
   if (!evidence.length && failed) throw new Error('推荐来源暂时不可用，请稍后再试。')
-  return { evidence, seedCount: seeds.length, failed }
+  plan.similarCount = seeds.length
+  plan.relatedCount += search.length
+  if (continuation) plan.round++
+  const more = plan.round < 8 && (
+    (seeds.length < originals.length && fresh.length === (continuation ? 6 : 12)) ||
+    plan.relatedCount < seeds.length ||
+    [...related.keys()].some(id => pages.get(id) !== null) ||
+    [...artists.keys()].some(id => !queried.has(id))
+  )
+  return { evidence, seedCount: seeds.length, failed, continuation: more ? plan : null }
 }
 
 export async function discover(options) {
@@ -130,14 +163,44 @@ export async function assessDiscovery({ data, source, ...options }) {
 
 export function createDiscovery(data) {
   const picked = new Map()
-  const seen = new Set()
+  let seen = new Set()
+  const displayed = new Set()
   const options = { exploration: 50, excludeAlbums: true, onlyNewArtists: false, limit: 30 }
   let batch = []
   let exclusions
-  function refresh(reset = false) {
-    if (reset) seen.clear()
-    batch = rankRecommendations({ ...data, ...options, exclusions, seenIds: [...seen] })
+  let allowed
+  let loading = false
+  let number = 1
+  const rank = seenIds => rankBatch({ ...data, ...options, exclusions, seenIds })
+  function apply(result) {
+    allowed = result.allowed
+    for (const id of picked.keys()) if (!allowed.has(id)) picked.delete(id)
+    batch = result.songs
     return batch
+  }
+  function refresh(reset = false) {
+    if (reset) {
+      seen.clear()
+      displayed.clear()
+      number = 1
+    }
+    return apply(rank(seen))
+  }
+  function advance(previous, result) {
+    if (!result.songs.length) {
+      // An extra source can reveal blocked credits even without a new batch.
+      apply({ ...result, songs: batch.filter(s => result.allowed.has(Number(s.id))) })
+      return false
+    }
+    if (batch.length || displayed.size) number++
+    seen = previous
+    displayed.clear()
+    apply(result)
+    return true
+  }
+  function past() {
+    // Include songs displayed before a size/slider change on this batch.
+    return new Set([...seen, ...displayed, ...batch.map(s => Number(s.id))])
   }
   refresh()
   return {
@@ -145,33 +208,60 @@ export function createDiscovery(data) {
     setExclusions(next) {
       const previous = picked.size
       exclusions = next
-      if (next && picked.size) {
-        // The same ID can arrive with more complete credits from a second
-        // source. Recheck every version, just as the ranker does.
-        for (const { songs } of data.evidence) {
-          for (const song of songs) {
-            const id = Number(song.id)
-            if (picked.has(id) && isExcluded(song, next)) picked.delete(id)
-          }
-        }
-      }
-      refresh(true)
+      refresh()
       return previous - picked.size
     },
     get size() { return picked.size },
     get batch() { return batch },
+    markDisplayed() {
+      // A rank computed before the first render is not a view. Remember only
+      // the variants actually shown when filters or the batch size change.
+      for (const song of batch) displayed.add(Number(song.id))
+    },
+    get number() { return number },
+    get loading() { return loading },
     get hasPrevious() { return seen.size > 0 },
     refresh,
     next() {
-      const previous = batch
-      for (const song of previous) seen.add(Number(song.id))
-      if (refresh().length) return true
-      for (const song of previous) seen.delete(Number(song.id))
-      batch = previous
-      return false
+      const previous = past()
+      return advance(previous, rank(previous))
+    },
+    async nextBatch({ api, signal, delay, onProgress }) {
+      if (loading || this.filtering) return { changed: false, busy: true }
+      throwIfAborted(signal)
+      loading = true
+      try {
+        const previous = past()
+        let result = rank(previous)
+        const before = picked.size
+        let extra
+        if (result.songs.length < options.limit && data.continuation) {
+          try {
+            extra = await collectEvidence({
+              originals: data.originals, continuation: data.continuation, api, signal, delay, onProgress,
+            })
+          } catch (error) {
+            throwIfAborted(signal)
+            if (!result.songs.length || [401, 403, 409].includes(error.status) || error.name === 'AbortError')
+              throw error
+            // Keep the cursor for retry. A temporary outage shouldn't hide
+            // an otherwise useful, partially filled local batch.
+            return { changed: advance(previous, result), removed: before - picked.size, failed: 1 }
+          }
+          throwIfAborted(signal)
+          data.evidence.push(...extra.evidence)
+          data.continuation = extra.continuation
+          data.seedCount = extra.seedCount
+          result = rank(previous)
+        }
+        const changed = advance(previous, result)
+        return { changed, removed: before - picked.size, failed: extra?.failed || 0 }
+      } finally {
+        loading = false
+      }
     },
     toggle(song, checked) {
-      if (checked && (!exclusions || !isExcluded(song, exclusions))) picked.set(Number(song.id), song)
+      if (checked && allowed.has(Number(song.id))) picked.set(Number(song.id), song)
       else picked.delete(Number(song.id))
     },
     selectedResult() {

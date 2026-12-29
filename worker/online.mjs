@@ -150,7 +150,7 @@ function label(text, max = 256) {
 
 function song(s, album) {
   const a = s.al || s.album || album
-  const credits = Array.isArray(s.ar) ? s.ar : s.artists
+  const credits = Array.isArray(s.ar) && s.ar.length ? s.ar : s.artists
   const names = []
   const artists = []
   for (const item of Array.isArray(credits) ? credits.slice(0, 20) : []) {
@@ -164,6 +164,8 @@ function song(s, album) {
     name: label(s.name) || '未知歌曲',
     artist: names.join(' / '),
     artists,
+    // A single valid artist must not hide missing or truncated collaborators.
+    ...(!artists.length || artists.length !== credits.length ? { creditsIncomplete: true } : {}),
     albumId: validId(a?.id) ? Number(a.id) : null,
     album: label(a?.name),
     cover: cover(a?.picUrl || album?.picUrl),

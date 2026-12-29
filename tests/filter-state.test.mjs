@@ -28,7 +28,7 @@ test('显式开启才读取，听歌与歌手共用一次请求，最后一项�
   await state.change('artists', true, { api })
   await state.change('heard', false)
   assert.deepEqual(state.coverage('artists'), { count: 1, partial: true })
-  assert.equal(state.exclusions().songIds.size, 0)
+  assert.deepEqual(state.exclusions().songIds, new Set([1, 2]))
   await state.change('heard', true, { api })
   assert.deepEqual(calls, [['exclusions', { scope: 'listening' }]])
   await state.change('heard', false)
@@ -50,9 +50,11 @@ test('只合并已启用范围，去重并隔离输入与输出快照', async ()
   state.exclusions().albumIds.clear()
   assert.deepEqual(state.exclusions(), {
     songIds: new Set([1, 2, 3]), artistIds: new Set([9]), albumIds: new Set([11]),
-    requireArtist: true, requireAlbum: true,
+    requireArtist: true, requireAlbum: true, listeningIds: new Set([1, 2]),
   })
   await state.change('heard', false)
+  assert.deepEqual(state.exclusions().songIds, new Set([1, 2, 3]))
+  await state.change('artists', false)
   assert.deepEqual(state.exclusions().songIds, new Set([2, 3]))
   state.clear()
   assert.deepEqual(state.exclusions(), createFilterState().exclusions())

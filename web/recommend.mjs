@@ -118,11 +118,22 @@ const strengths = new Map([
 
 // Build the indexes once per ranking run. A UI checking multiple selections
 // can pass Sets directly. Never retain preference data between calls.
-function exclusionTest(rules) {
+function exclusionTest(rules, originals = [], evidence = []) {
   if (!rules) return null
   const index = values => values instanceof Set ? values : new Set(values)
   const songs = index(rules.songIds)
-  const artists = index(rules.artistIds)
+  let artists = index(rules.artistIds)
+  // Resolve missing listening credits locally. A liked song or manually
+  // hidden track alone must never mark its artist as previously heard.
+  if (rules.requireArtist && rules.listeningIds?.size) {
+    artists = new Set(artists)
+    function addCredits(song) {
+      if (!rules.listeningIds.has(id(song?.id))) return
+      for (const credit of credits(song)) if (id(credit.id)) artists.add(id(credit.id))
+    }
+    for (const song of originals) addCredits(song)
+    for (const row of evidence) if (Array.isArray(row.songs)) row.songs.forEach(addCredits)
+  }
   const albums = index(rules.albumIds)
   const requireArtist = rules.requireArtist || artists.size > 0
   const requireAlbum = rules.requireAlbum || albums.size > 0
@@ -132,7 +143,7 @@ function exclusionTest(rules) {
     if (songs.size && missingOrBlocked(songs, id(song?.id))) return true
     if (requireAlbum && missingOrBlocked(albums, id(song?.albumId))) return true
     if (!requireArtist) return false
-    if (!Array.isArray(song?.artists) || !song.artists.length) return true
+    if (song?.creditsIncomplete || !Array.isArray(song?.artists) || !song.artists.length) return true
     for (const artist of song.artists) {
       if (missingOrBlocked(artists, id(artist?.id))) return true
     }
@@ -146,7 +157,7 @@ export function isExcluded(song, exclusions) {
 
 function collect(originals, evidence, excluded) {
   const candidates = new Map()
-  for (const { kind, seedId, sourceId, songs } of evidence) {
+  for (const { kind, seedId, sourceId, songs, offset = 0 } of evidence) {
     const seed = originals.get(id(seedId))
     const source = id(sourceId)
     if (!seed || !source || !strengths.has(kind) || !Array.isArray(songs)) continue
@@ -162,9 +173,9 @@ function collect(originals, evidence, excluded) {
       candidate.seeds.add(id(seedId))
       if (kind === 'artist') candidate.fromArtist = true
       if (kind === 'popular') candidate.fromOriginal = true
-      const rank = index + 1
+      const rank = index + 1 + (kind === 'related' && Number.isSafeInteger(offset) && offset > 0 ? offset : 0)
       if (rank < (candidate.ranks.get(list) ?? Infinity)) candidate.ranks.set(list, rank)
-      const match = strengths.get(kind) / Math.log2(2 + index / 4)
+      const match = strengths.get(kind) / Math.log2(2 + (rank - 1) / 4)
       const best = candidate.best
       if (!best || match > best.match ||
           (match === best.match && (id(seedId) < id(best.seed.id) ||
@@ -213,8 +224,9 @@ function rank({
   onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [], exclusions,
 }, baseline) {
   const seeds = uniqueSongs(originals)
-  const pool = collect(seeds, evidence, exclusionTest(exclusions))
-  const blocked = new Set([...unavailableIds, ...seenIds].map(id))
+  const pool = collect(seeds, evidence, exclusionTest(exclusions, originals, evidence))
+  const blocked = new Set(Array.from(unavailableIds, id))
+  const seen = new Set(Array.from(seenIds, id))
   const entries = catalog([...seeds.values(), ...Array.from(pool.values(), c => c.best.song)])
   const originalArtists = new Set()
   const originalAlbums = new Set()
@@ -224,18 +236,31 @@ function rank({
     if (entry.album) originalAlbums.add(entry.album)
     entry.versions.forEach(k => versions.add(k))
   }
+  // An alternate edition may have its own ID. Only infer versions from
+  // credits and titles already present in the local candidate lists.
+  const seenVersions = new Set()
+  const entriesToRank = entries.slice(seeds.size)
+  for (const entry of entriesToRank) {
+    if (seen.has(entry.id)) entry.versions.forEach(k => seenVersions.add(k))
+    if (pool.get(entry.id).excluded) entry.versions.forEach(k => versions.add(k))
+  }
   const e = Number.isFinite(Number(exploration))
     ? Math.max(0, Math.min(100, Number(exploration))) / 100 : 0.5
   const eligible = []
-  for (const entry of entries.slice(seeds.size)) {
+  const allowed = new Set()
+  for (const entry of entriesToRank) {
     if (seeds.has(entry.id) || blocked.has(entry.id)) continue
     if (excludeAlbums && originalAlbums.has(entry.album)) continue
     if (entry.versions.some(k => versions.has(k))) continue
     const candidate = pool.get(entry.id)
     if (candidate.excluded) continue
     const known = candidate.fromOriginal || entry.artists.some(a => originalArtists.has(a))
-    const newArtist = entry.artists.length > 0 && !known
+    const newArtist = entry.artists.length > 0 && !known && !entry.song.creditsIncomplete
     if (onlyNewArtists && !newArtist) continue
+    // Picks from earlier batches must survive pagination, but not a new
+    // exclusion or a credit conflict uncovered by loading another source.
+    allowed.add(entry.id)
+    if (seen.has(entry.id) || entry.versions.some(k => seenVersions.has(k))) continue
     const score = baseline ? reciprocalRanks(candidate) : personalized(candidate, known, newArtist, e)
     eligible.push({ ...entry, score, newArtist, candidate })
   }
@@ -255,14 +280,19 @@ function rank({
     entry.versions.forEach(k => versions.add(k))
     songs.push({ ...song, score, reason: reason(candidate), newArtist })
   }
-  return { songs, candidateIds: eligible.map(entry => entry.id) }
+  return { songs, candidateIds: eligible.map(entry => entry.id), allowed }
+}
+
+export function rankBatch(options) {
+  return rank(options, false)
 }
 
 export function rankRecommendations(options) {
-  return rank(options, false).songs
+  return rankBatch(options).songs
 }
 
 // Plain reciprocal rank fusion, sharing exactly the same exclusions and caps.
 export function baselineRecommendations(options) {
-  return rank(options, true)
+  const { songs, candidateIds } = rank(options, true)
+  return { songs, candidateIds }
 }

@@ -113,6 +113,19 @@ test('跨批勾选去重，候选耗尽后保留末批，可选是否将原曲�
   assert.equal(preview.songs.length, 4)
 })
 
+test('本批改小每批数量后换批不重复曾显示过的歌，只有回到首批会重置进度', () => {
+  const state = createDiscovery({ originals, evidence: [
+    { kind: 'similar', seedId: 1, sourceId: 1, songs: Array.from({ length: 45 }, (_, i) => song(10 + i)) },
+  ] })
+  const displayed = ids(state.batch)
+  state.markDisplayed()
+  state.options.limit = 10
+  state.refresh()
+  assert.equal(state.next(), true)
+  assert.ok(ids(state.batch).every(id => !displayed.includes(id)))
+  assert.deepEqual(ids(state.refresh(true)), displayed.slice(0, 10))
+})
+
 test('勾选后开启过滤，其他来源补全的合作歌手也能移除命中的已选曲', () => {
   const selection = createDiscovery({ originals, evidence: [
     { kind: 'similar', seedId: 1, sourceId: 1, songs: [song(40), song(90)] },
@@ -147,4 +160,168 @@ test('评估只用训练子集查询，不复用完整歌单的候选或留出�
   assert.equal(report.heldOutCount, 2)
   assert.equal(report.model.hits, 1)
   assert.equal(report.baseline.hits, 1)
+})
+
+// The first 40 slots include unavailable songs. Follow the cursor, not the
+// number of returned songs, when continuing each public playlist.
+async function pagedDiscovery(first, listIds = [91]) {
+  const data = await discover({
+    source, delay: 0,
+    async api(method, body) {
+      if (method === 'tracks' && !body.publicOnly) return { songs: originals, total: 2 }
+      if (method === 'related') return { playlists: listIds.map(id => ({ id })) }
+      if (method === 'tracks') return { songs: first, total: 43, nextOffset: 40 }
+      return { songs: [] }
+    },
+  })
+  return createDiscovery(data)
+}
+
+test('本地够一批时不请求，用完后续查，跳过重复歌曲和同歌手的现场版并保留勾选', async () => {
+  const state = await pagedDiscovery([song(4), song(5), song(6), song(7)])
+  state.options.limit = 2
+  const first = state.refresh()
+  state.toggle(first[0], true)
+  const calls = []
+  const options = {
+    delay: 0,
+    async api(method, body) {
+      calls.push([method, body])
+      return { songs: [song(4), { ...song(8, 5), name: '曲目5 (Live)' }, song(9)], total: 43, nextOffset: 43 }
+    },
+  }
+  assert.equal((await state.nextBatch(options)).changed, true)
+  assert.equal(calls.length, 0)
+  assert.deepEqual([...ids(first), ...ids(state.batch)].sort(), [4, 5, 6, 7])
+  const pick = state.batch[0]
+  state.toggle(pick, true)
+  assert.equal((await state.nextBatch(options)).changed, true)
+  assert.deepEqual(ids(state.batch), [9])
+  assert.equal(state.number, 3)
+  assert.deepEqual(ids(state.selectedResult().songs), [first[0].id, pick.id])
+  assert.equal((await state.nextBatch(options)).changed, false)
+  assert.deepEqual(ids(state.batch), [9])
+  assert.deepEqual(calls, [['tracks', { id: 91, offset: 40, limit: 80, publicOnly: true }]])
+})
+
+test('补充时轮换代表曲和公开歌单，限制每轮请求量和连续查询轮数', async () => {
+  const tracks = Array.from({ length: 70 }, (_, i) => song(i + 1))
+  const calls = []
+  const api = async (method, body) => {
+    calls.push([method, body])
+    if (method === 'similar') return { songs: [song(1000 + body.id)] }
+    if (method === 'related') return { playlists: [90, 91, 92, 93, 94, 95, 96].map(id => ({ id })) }
+    if (method === 'tracks' && !body.publicOnly) return { songs: tracks, total: tracks.length }
+    if (method === 'tracks') return {
+      total: 500, nextOffset: body.offset + body.limit, songs: [song(body.id * 100 + body.offset)],
+    }
+    return { songs: [] }
+  }
+  const state = createDiscovery(await discover({ source: { ...source, count: tracks.length }, api, delay: 0 }))
+  const queries = method => calls.filter(([name]) => name === method).map(([, body]) => body)
+  assert.equal(calls.length, 1 + 23)
+  assert.equal(state.data.seedCount, 12)
+  for (let i = 0; i < 8; i++) {
+    const before = calls.length
+    assert.equal((await state.nextBatch({ api, delay: 0 })).changed, true)
+    assert.ok(calls.length - before <= 10)
+    assert.equal(state.data.seedCount, 12 + 6 * (i + 1))
+  }
+  const finished = calls.length
+  assert.equal((await state.nextBatch({ api, delay: 0 })).changed, false)
+  assert.equal(calls.length, finished)
+  for (const method of ['similar', 'related', 'popular']) {
+    const keys = ids(queries(method))
+    assert.equal(new Set(keys).size, keys.length)
+  }
+  const [original, ...pages] = queries('tracks')
+  assert.equal(original.id, source.id)
+  assert.ok(pages.every(p => p.publicOnly && p.id !== source.id && p.offset + p.limit <= 200))
+  assert.equal(new Set(pages.map(p => p.id + '/' + p.offset)).size, pages.length)
+  assert.deepEqual(pages.slice(0, 9).map(p => [p.id, p.offset]), [
+    [91, 0], [92, 0], [93, 0], [91, 40], [92, 40], [93, 40], [94, 0], [95, 0], [96, 0],
+  ])
+})
+
+test('首批全部命中过滤时仍可补充，跳过不可用的来源并报告失败数', async () => {
+  const state = await pagedDiscovery([song(4)], [91, 92])
+  state.setExclusions({ songIds: new Set([4, 5]) })
+  assert.deepEqual(state.batch, [])
+  const result = await state.nextBatch({
+    delay: 0,
+    async api(method, body) {
+      if (body.id === 91) throw Object.assign(new Error('不可用'), { status: 404 })
+      return { songs: [song(5), song(6)] }
+    },
+  })
+  assert.equal(result.changed, true)
+  assert.equal(result.failed, 1)
+  assert.equal(state.number, 1)
+  assert.deepEqual(ids(state.batch), [6])
+})
+
+test('补充来源发现被排除的合作歌手，即使没有新一批也要复检已有勾选', async () => {
+  const state = await pagedDiscovery([song(4), song(5)])
+  state.setExclusions({ artistIds: new Set([18]) })
+  for (const s of state.batch) state.toggle(s, true)
+  const conflict = song(4)
+  conflict.artists.push({ id: 18, name: '合作歌手' })
+  const result = await state.nextBatch({ delay: 0, api: async () => ({ songs: [conflict] }) })
+  assert.equal(result.changed, false)
+  assert.equal(result.removed, 1)
+  assert.deepEqual(ids(state.batch), [5])
+  assert.deepEqual(ids(state.selectedResult().songs), [5])
+})
+
+test('补充中遇到取消、限流或断网时不提交半轮结果，重试仍从原位置开始', async () => {
+  for (const failure of ['abort', 'limit', 'network']) {
+    const state = await pagedDiscovery([song(4)], [91, 92])
+    state.toggle(state.batch[0], true)
+    const initial = structuredClone(state.data)
+    const controller = new AbortController()
+    const error = Object.assign(new Error(failure), failure === 'limit' ? { status: 429 } : { kind: 'network' })
+    const requested = []
+    const api = async (method, body) => {
+      requested.push([body.id, body.offset])
+      if (requested.length === 2) {
+        if (failure === 'abort') controller.abort()
+        else throw error
+      }
+      return { songs: [song(100 + requested.length)] }
+    }
+    const pending = state.nextBatch({ api, delay: 0, signal: controller.signal })
+    assert.equal(state.loading, true)
+    assert.equal((await state.nextBatch({ api, delay: 0 })).busy, true)
+    await assert.rejects(pending, e => failure === 'abort' ? e.name === 'AbortError' : e === error)
+    assert.equal(state.loading, false)
+    assert.equal(state.number, 1)
+    assert.deepEqual(state.data, initial)
+    assert.deepEqual(ids(state.batch), [4])
+    assert.deepEqual(ids(state.selectedResult().songs), [4])
+    assert.equal((await state.nextBatch({ api, delay: 0 })).changed, true)
+    assert.deepEqual(requested, [[91, 40], [92, 40], [91, 40], [92, 40]])
+    assert.deepEqual(ids(state.batch), [103, 104])
+  }
+})
+
+test('限流或断网时先显示本地剩余歌曲，账号失效不得降级', async () => {
+  for (const failure of [{ status: 429 }, { kind: 'network' }, { status: 401 }, { status: 403 }, { status: 409 }]) {
+    const state = await pagedDiscovery([song(4), song(5), song(6)])
+    state.options.limit = 2
+    const first = state.refresh()
+    const initial = structuredClone(state.data)
+    const error = Object.assign(new Error('请求中断'), failure)
+    const pending = state.nextBatch({ delay: 0, api: async () => { throw error } })
+    if ([401, 403, 409].includes(error.status)) {
+      await assert.rejects(pending, e => e === error)
+      assert.deepEqual(ids(state.batch), ids(first))
+    } else {
+      const result = await pending
+      assert.equal(result.changed, true)
+      assert.equal(result.failed, 1)
+      assert.deepEqual([...ids(first), ...ids(state.batch)].sort(), [4, 5, 6])
+    }
+    assert.deepEqual(state.data, initial)
+    assert.equal(state.loading, false)
+  }
 })
