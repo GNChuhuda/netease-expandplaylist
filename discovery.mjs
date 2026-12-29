@@ -245,17 +245,15 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   let seen = new Map()
   const displayed = new Map()
   const options = { ...defaultPreferences, ...preferences }
-  // Keep the displayed batch's rules separate from pending edits. In
-  // particular, picking a song still uses the displayed batch's allowed IDs.
+  // Pending edits affect the next recommendations, never the user's picks.
   let nextSettings
   let manual
   let batch = []
-  let allowed
   let loading = false
   let number = 1
   let scan
   // Hold only one uncommitted batch. Public metadata survives local filter
-  // edits, but its ranking and allowed IDs must be recomputed after an edit.
+  // edits, but its ranking must be recomputed after an edit.
   let staged
   let prepared
   function stageSources() {
@@ -367,12 +365,6 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     const target = Math.min(6, data.originals.length, rows.length)
     return counts.size < target || Math.max(...counts.values()) > Math.ceil(rows.length / 3)
   }
-  function apply(result) {
-    allowed = result.allowed
-    for (const id of picked.keys()) if (!allowed.has(id)) picked.delete(id)
-    batch = result.songs
-    return batch
-  }
   function commitSettings() {
     if (!nextSettings) return
     Object.assign(options, nextSettings.preferences)
@@ -387,22 +379,16 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       displayed.clear()
       number = 1
     }
-    return apply(rank(seen))
+    batch = rank(seen).songs
+    return batch
   }
   function advance(previous, result) {
-    if (!result.songs.length) {
-      // No switch took place. The old batch and its picks remain usable
-      // even when the pending filters exclude every song on screen.
-      if (nextSettings) return false
-      // An extra source can reveal blocked credits even without a new batch.
-      apply({ ...result, songs: batch.filter(s => result.allowed.has(Number(s.id))) })
-      return false
-    }
+    if (!result.songs.length) return false
     commitSettings()
     if (batch.length || displayed.size) number++
     seen = previous
     displayed.clear()
-    apply(result)
+    batch = result.songs
     return true
   }
   function past() {
@@ -411,15 +397,11 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
   }
   function consume() {
     const { previous, result, failed } = prepared
-    const before = picked.size
     data.evidence = staged.evidence
     if (staged.continuation !== undefined) data.continuation = staged.continuation
     pending.length = 0
     prepared = staged = undefined
-    // Selections made after the background run are checked against the
-    // same allowed IDs as the displayed batch, without sorting again.
-    const changed = advance(previous, result)
-    return { changed, removed: before - picked.size, failed }
+    return { changed: advance(previous, result), failed }
   }
   refresh()
   return {
@@ -430,16 +412,12 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
     },
     get settingsPending() { return !!nextSettings },
     setManual(songIds, artistIds) {
-      const previous = picked.size
       manual = songIds.size || artistIds.size ? { songIds, artistIds } : undefined
       refresh()
-      return previous - picked.size
     },
     setExclusions(next) {
-      const previous = picked.size
       exclusions = next
       refresh()
-      return previous - picked.size
     },
     get size() { return picked.size },
     get batch() { return batch },
@@ -483,8 +461,15 @@ export function createDiscovery(data, { preferences, exclusions } = {}) {
       }
     },
     toggle(song, checked) {
-      if (checked && allowed.has(Number(song.id))) picked.set(Number(song.id), song)
-      else picked.delete(Number(song.id))
+      // Only explicit unchecking can remove a pick, including a song that
+      // no longer appears in the filtered recommendations.
+      const id = Number(song.id)
+      if (!checked) {
+        picked.delete(id)
+      } else if (!picked.has(id)) {
+        const row = batch.find(item => Number(item.id) === id)
+        if (row) picked.set(id, row)
+      }
     },
     selectedResult() {
       const originals = this.includeOriginals ? data.originals : []

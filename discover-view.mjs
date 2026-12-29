@@ -129,7 +129,7 @@ export async function openDiscovery(options) {
           <label><input type="checkbox" autocomplete="off" data-exclude="likes">已红心的歌</label>
           <label><input type="checkbox" autocomplete="off" data-exclude="albums">已收藏的专辑</label>
         </div>
-        <p class="rec-note" id="recManualHint" hidden>漏掉的歌或歌手可点「听过了」手动排除。命中的已选推荐会取消勾选，离开推荐页会清空排除记录。</p>
+        <p class="rec-note" id="recManualHint" hidden>点「听过了」可立即排除推荐中的歌曲或歌手。已选歌曲会保留，离开推荐页会清空排除记录。</p>
         <div id="recCoverage" role="status"></div>
       </fieldset>
       <div class="rec-line" id="recManual" hidden>
@@ -185,7 +185,6 @@ export async function openDiscovery(options) {
     busy(true)
     run.addEventListener('abort', filters.clear, { once: true })
     let readingKey
-    let removed = 0
     try {
       // Resolve the requested account scopes before reading the playlist.
       // Both listening controls share one request, never a permissive fallback.
@@ -203,7 +202,7 @@ export async function openDiscovery(options) {
       const exclusions = filters.exclusions()
       if (saved) {
         Object.assign(saved.options, preferences)
-        removed = saved.setExclusions(exclusions)
+        saved.setExclusions(exclusions)
         cache.discovery = saved
         delete cache.savedDiscovery
       } else cache.discovery = createDiscovery(data, { preferences, exclusions })
@@ -225,12 +224,12 @@ export async function openDiscovery(options) {
     }
     signal.removeEventListener('abort', cancel)
     $('discoverySetup').remove()
-    showRecommendations(options, filters, removed)
+    showRecommendations(options, filters)
     $('recBulk').scrollIntoView({ block: 'nearest' })
   }
 }
 
-function showRecommendations({ cache, signal, expired, source, changed }, filters, removedOnStart) {
+function showRecommendations({ cache, signal, expired, source, changed }, filters) {
   const state = cache.discovery
   const { data, options: prefs, picked } = state
   const warnings = []
@@ -240,8 +239,8 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   policy.setAttribute('role', 'status')
   function showPolicy() {
     policy.textContent = state.settingsPending
-      ? '新条件将在下一批生效。本批保持不变，成功换批后才会取消不符合条件的勾选。'
-      : '挑歌时自动准备下一批。调整条件只影响下一批，首次换批会等所有原曲查完。'
+      ? '新条件将在下一批生效。本批保持不变，换批后已选歌曲也会保留。'
+      : '挑歌时自动准备下一批。筛选只影响推荐，已选歌曲会保留。首次换批会等所有原曲查完。'
   }
   $('recScope').textContent = '勾选才通过拾音云端查询对应记录。听歌过滤参考最近播放、周榜和总榜，无法覆盖全部历史。'
   $('recManualHint').hidden = false
@@ -421,15 +420,11 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   }
   function firstBatch() {
     selectedOnly = false
-    const before = state.size
     state.refresh(true)
     showPolicy()
-    notice.textContent = removedNote(before - state.size)
+    notice.textContent = ''
     render()
     schedulePreparation()
-  }
-  function removedNote(count) {
-    return count ? '已取消勾选 ' + count + ' 首不符合条件的推荐。' : ''
   }
   const hiddenSongs = new Set()
   const hiddenArtists = new Set()
@@ -509,16 +504,16 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
       }
     }
   }
-  updateControls(removedNote(removedOnStart))
+  updateControls()
   function applyManual(message) {
-    const removed = removedNote(state.setManual(hiddenSongs, hiddenArtists))
+    state.setManual(hiddenSongs, hiddenArtists)
     $('recManual').hidden = !(hiddenSongs.size || hiddenArtists.size)
     $('manualCount').textContent = '手动排除 ' + hiddenSongs.size + ' 首歌、' + hiddenArtists.size + ' 位歌手'
     updateControls()
     render()
     schedulePreparation()
-    notice.textContent = message + removed
-    toast(message + removed)
+    notice.textContent = message
+    toast(message)
   }
   $('clearManual').onclick = () => {
     hiddenSongs.clear()
@@ -532,7 +527,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     if (!song) return
     const artists = (song.artists || []).filter(a => Number.isSafeInteger(Number(a.id)) && Number(a.id) > 0)
     manualDialog = dialog('听过了', `
-      <p>仅在本次推荐中排除，不修改网易云。符合排除条件的已选推荐也会移除。</p>
+      <p>仅在本次推荐中排除，不修改网易云。已选歌曲会保留，如需移除，请在「已选」中取消勾选。</p>
       <div id="recHideChoices">
         <button class="secondary" data-choice="song">排除歌曲《${escape(song.name)}》</button>
         ${artists.map((artist, i) => '<button class="secondary" data-choice="' + i +
@@ -582,15 +577,15 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
         } else notice.textContent = '正在补充推荐 · ' + label + '…'
       } })
       if (!ready) lockControls()
-      const { changed, removed, failed } = await pending
+      const { changed, failed } = await pending
       if (signal.aborted) return
       advanced = changed
       const message = changed ? '第 ' + state.number + ' 批 · ' + state.batch.length +
         ' 首新推荐 · 参考 ' + state.sourceCount + ' 首原曲。'
         : state.canExplore ? '这次没找到符合条件的新歌，可再换一批。'
         : '符合条件的推荐已看完。可回到首批或调整筛选。'
-      notice.textContent = message + (failed ? '部分来源暂不可用。' : '') + removedNote(removed)
-      if (changed || !state.settingsPending) {
+      notice.textContent = message + (failed ? '部分来源暂不可用。' : '')
+      if (changed) {
         showPolicy()
         render()
         $('recBulk').scrollIntoView({ block: 'start' })
