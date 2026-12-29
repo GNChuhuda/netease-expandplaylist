@@ -86,7 +86,7 @@ test('手动排除与清除不提前应用新条件，只有换批才采用新�
   state.queueSettings({ limit: 1 }, { songIds: new Set([10, 13]) })
   assert.equal(state.preparedCount, null)
   assert.equal(state.settingsPending, true)
-  assert.equal(state.setManual(new Set([11]), new Set()), 0)
+  state.setManual(new Set([11]), new Set())
   assert.deepEqual(ids(state.batch), [10, 12])
   state.markDisplayed()
   state.setManual(new Set(), new Set())
@@ -94,7 +94,8 @@ test('手动排除与清除不提前应用新条件，只有换批才采用新�
   await state.prefetch(local)
   assert.equal(state.size, 1)
   assert.equal(state.options.limit, 2)
-  assert.equal((await state.nextBatch(local)).removed, 1)
+  assert.equal((await state.nextBatch(local)).changed, true)
+  assert.deepEqual(ids(state.selectedResult().songs), [10])
   assert.deepEqual(ids(state.batch), [14])
   assert.equal(state.options.limit, 1)
   assert.equal(state.settingsPending, false)
@@ -124,12 +125,13 @@ test('补查中反复修改条件，取消换批后本批和勾选仍在，重�
   const result = await state.nextBatch({
     delay: 0, api: async () => ({ songs: [song(6), song(7), song(8)] }),
   })
-  assert.equal(result.removed, 1)
+  assert.equal(result.changed, true)
+  assert.deepEqual(ids(state.selectedResult().songs), [4])
   assert.deepEqual(ids(state.batch), [6, 8])
   assert.equal(state.settingsPending, false)
 })
 
-test('后台补查不推进游标或改动已选，点击才复核预生成前后勾选的合作歌曲', async () => {
+test('补查发现合作歌手后换批，预生成前后勾选的两首歌都保留', async () => {
   const state = await paged()
   state.setExclusions({ artistIds: new Set([80]) })
   state.toggle(state.batch[0], true)
@@ -150,10 +152,34 @@ test('后台补查不推进游标或改动已选，点击才复核预生成前�
   state.toggle(state.batch[1], true)
   assert.equal(state.size, 2)
   const result = await state.nextBatch(local)
-  assert.equal(result.removed, 2)
+  assert.equal(result.changed, true)
   assert.deepEqual(ids(state.batch), [6])
-  assert.equal(state.size, 0)
+  assert.equal(state.size, 2)
+  assert.deepEqual(ids(state.selectedResult().songs), [4, 5])
   assert.equal(state.data.continuation, null)
+})
+
+test('已选独立于之后的多批筛选、手动排除和回到首批，取消后不自动勾回', async () => {
+  const { state } = picker()
+  const first = state.batch[0]
+  state.toggle(first, true)
+  state.queueSettings({ limit: 1 }, { songIds: new Set([10, 12]) })
+  await state.nextBatch(local)
+  assert.deepEqual(ids(state.batch), [13])
+  state.toggle(state.batch[0], true)
+  state.setManual(new Set(), new Set([13]))
+  assert.ok(!ids(state.batch).includes(13))
+  state.queueSettings({ limit: 2 }, { albumIds: new Set([10, 13]) })
+  await state.nextBatch(local)
+  assert.equal(state.number, 3)
+  state.includeOriginals = true
+  state.refresh(true)
+  assert.deepEqual(ids(state.selectedResult().songs), [1, 10, 13])
+  state.toggle(first, false)
+  state.setManual(new Set(), new Set())
+  state.setExclusions(undefined)
+  assert.deepEqual(ids(state.selectedResult().songs), [1, 13])
+  assert.equal(state.selectedResult().addedCount, 1)
 })
 
 test('换批接管后台补查，不重新请求正在读取的公开歌单', async () => {

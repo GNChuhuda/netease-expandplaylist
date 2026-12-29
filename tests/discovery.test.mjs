@@ -126,15 +126,21 @@ test('本批改小每批数量后换批不重复曾显示过的歌，只有回�
   assert.deepEqual(ids(state.refresh(true)), displayed.slice(0, 10))
 })
 
-test('勾选后开启过滤，其他来源补全的合作歌手也能移除命中的已选曲', () => {
+test('开启合作歌手过滤只改变推荐，已选保持顺序直到主动取消', () => {
   const selection = createDiscovery({ originals, evidence: [
     { kind: 'similar', seedId: 1, sourceId: 1, songs: [song(40), song(90)] },
     { kind: 'related', seedId: 1, sourceId: 91, songs: [song(40, 18)] },
   ] })
   for (const track of selection.batch) selection.toggle(track, true)
-  assert.equal(selection.setExclusions({ artistIds: new Set([18]) }), 1)
-  assert.deepEqual(ids(selection.selectedResult().songs), [90])
+  const before = selection.selectedResult().songs
+  assert.equal(before.length, 2)
+  selection.setExclusions({ artistIds: new Set([18]) })
+  assert.deepEqual(selection.selectedResult().songs, before)
   assert.deepEqual(ids(selection.batch), [90])
+  selection.toggle(song(40), true)
+  assert.deepEqual(selection.selectedResult().songs, before)
+  selection.toggle(song(40), false)
+  assert.deepEqual(ids(selection.selectedResult().songs), [90])
   selection.setExclusions(undefined)
   assert.equal(selection.batch.length, 2)
   assert.deepEqual(ids(selection.selectedResult().songs), [90])
@@ -376,7 +382,7 @@ test('首批全部命中过滤时仍可补充，跳过不可用的来源并报�
   assert.deepEqual(ids(state.batch), [6])
 })
 
-test('补充来源发现被排除的合作歌手，即使没有新一批也要复检已有勾选', async () => {
+test('补查发现被排除的合作歌手但没有新歌时，保留本批和已选', async () => {
   const state = await pagedDiscovery([song(4), song(5)])
   state.setExclusions({ artistIds: new Set([18]) })
   for (const s of state.batch) state.toggle(s, true)
@@ -384,9 +390,11 @@ test('补充来源发现被排除的合作歌手，即使没有新一批也要�
   conflict.artists.push({ id: 18, name: '合作歌手' })
   const result = await state.nextBatch({ delay: 0, api: async () => ({ songs: [conflict] }) })
   assert.equal(result.changed, false)
-  assert.equal(result.removed, 1)
+  assert.deepEqual(ids(state.batch), [4, 5])
+  assert.deepEqual(ids(state.selectedResult().songs), [4, 5])
+  state.refresh(true)
   assert.deepEqual(ids(state.batch), [5])
-  assert.deepEqual(ids(state.selectedResult().songs), [5])
+  assert.deepEqual(ids(state.selectedResult().songs), [4, 5])
 })
 
 test('补充中遇到取消、限流或断网时不提交半轮结果，重试仍从原位置开始', async () => {

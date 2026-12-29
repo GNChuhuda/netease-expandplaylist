@@ -159,7 +159,7 @@ test('未设置或清空账号偏好时，推荐和基线排序、分数、理�
   assert.deepEqual(baselineRecommendations({ ...options, exclusions }), baselineRecommendations(options))
 })
 
-test('选中后可复核歌曲、专辑与全部合作歌手，兼容数组、Set 和数值字符串', () => {
+test('候选歌曲按歌曲、专辑与全部合作歌手过滤，兼容数组、Set 和数值字符串', () => {
   const duet = song('40', 50, '60')
   duet.artists.push({ id: '51' })
   assert.equal(isExcluded(duet, { songIds: [40] }), true)

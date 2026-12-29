@@ -45,7 +45,7 @@ test('预查只读未查的相似歌曲，不打乱首批，勾选和过滤可�
   assert.deepEqual(ids(state.selectedResult().songs), [10])
 })
 
-test('换批接管预查中的请求，后续用前台接口，查完才复核新增合作歌手并切换歌曲', async () => {
+test('换批接管预查中的请求，补全合作歌手后仅筛选新推荐，保留勾选', async () => {
   const state = picker()
   const calls = []
   const first = state.batch
@@ -72,8 +72,9 @@ test('换批接管预查中的请求，后续用前台接口，查完才复核�
   assert.deepEqual(ids(state.selectedResult().songs), [10])
   last.resolve({ songs: [song(30)] })
   const [, result] = await Promise.all([scan, next])
-  assert.equal(result.removed, 1)
-  assert.equal(state.size, 0)
+  assert.equal(result.changed, true)
+  assert.equal(state.size, 1)
+  assert.deepEqual(ids(state.selectedResult().songs), [10])
   assert.equal(state.number, 2)
   assert.deepEqual(ids(state.batch), [20, 30])
 })

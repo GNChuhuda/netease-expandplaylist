@@ -96,25 +96,38 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   assert.equal(byId('pickList').children.length, 30)
   assert.ok(byId('preview').disabled)
   const visible = () => [...byId('pickList').querySelectorAll('strong')].map(el => el.textContent)
+  function setPicked(box, checked) {
+    box.checked = checked
+    box.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  function previewTitles() {
+    assert.ok(!byId('preview').disabled)
+    byId('settingsForm').onsubmit({ preventDefault() {} })
+    assert.equal(byId('modalTitle').textContent, '推荐歌单预览')
+    const titles = [...byId('tracks').querySelectorAll('strong')].map(el => el.textContent)
+    byId('close').click()
+    return titles
+  }
   const firstBatch = visible()
   const displayed = new Set(firstBatch)
+  const initial = firstBatch[0]
+  setPicked(byId('pickList').querySelector('input'), true)
   for (const choice of ['song', '0']) {
-    const title = firstBatch[0]
     byId('pickList').querySelector('.rec-hide').click()
     assert.equal(byId('modalTitle').textContent, '听过了')
     byId('recHideChoices').querySelector('[data-choice="' + choice + '"]').click()
     assert.equal(modal.open, false)
     assert.equal(byId('recManual').hidden, false)
-    assert.ok(!visible().includes(title))
+    assert.ok(!visible().includes(initial))
     for (const name of visible()) displayed.add(name)
+    byId('showPicked').click()
+    assert.deepEqual(visible(), [initial])
+    assert.deepEqual(previewTitles(), [initial])
+    byId('showBatch').click()
     byId('clearManual').click()
     assert.deepEqual(visible(), firstBatch)
   }
   assert.deepEqual(scopes, [])
-  const initial = byId('pickList').querySelector('strong').textContent
-  const box = byId('pickList').querySelector('input')
-  box.checked = true
-  box.dispatchEvent(new window.Event('change', { bubbles: true }))
   assert.equal(byId('preview').disabled, false)
   byId('nextBatch').click()
   assert.ok(byId('preview').disabled && byId('evaluate').disabled)
@@ -142,10 +155,7 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
     const include = document.querySelector('.rec-include input')
     include.checked = keep
     include.dispatchEvent(new window.Event('change'))
-    byId('settingsForm').onsubmit({ preventDefault() {} })
-    assert.equal(byId('modalTitle').textContent, '推荐歌单预览')
-    assert.equal(byId('tracks').children.length, keep ? 6 : 1)
-    byId('close').click()
+    assert.deepEqual(previewTitles(), keep ? [...originals.map(row => row.name), initial] : [initial])
   }
   assert.ok(!calls.includes('create') && !calls.includes('add'))
   assert.deepEqual(scopes, [])
@@ -178,11 +188,17 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   assert.ok(visible().every(name => !displayed.has(name)))
   assert.equal(visible().length, 50 - displayed.size)
   byId('firstBatch').click()
-  assert.equal(byId('showPicked').textContent, '已选 0')
-  assert.match(byId('recNotice').textContent, /取消勾选 1 首/)
-  assert.ok(byId('preview').disabled)
+  assert.equal(byId('showPicked').textContent, '已选 1')
+  assert.doesNotMatch(byId('recNotice').textContent, /已取消勾选/)
   assert.equal(visible().length, 30)
   assert.ok(!visible().includes(initial))
+  assert.ok(previewTitles().includes(initial))
+  byId('showPicked').click()
+  assert.deepEqual(visible(), [initial])
+  setPicked(byId('pickList').querySelector('input'), false)
+  assert.equal(byId('showPicked').textContent, '已选 0')
+  assert.ok(byId('preview').disabled)
+  byId('showBatch').click()
   assert.ok(byId('recLimit').querySelector('option[value="100"]'))
   byId('recLimit').value = '100'
   byId('recLimit').onchange()
@@ -207,10 +223,17 @@ test('从登录页到智能推荐、评估、两种预览和退出，勾选跨�
   byId('recAll').checked = true
   byId('recAll').onchange()
   assert.equal(byId('showPicked').textContent, '已选 200')
+  const hidden = visible()[0]
   byId('pickList').querySelector('.rec-hide').click()
   byId('recHideChoices').querySelector('[data-choice="song"]').click()
+  assert.ok(!visible().includes(hidden))
+  assert.equal(byId('showPicked').textContent, '已选 200')
+  byId('showPicked').click()
+  const index = visible().indexOf(hidden)
+  assert.ok(index >= 0)
+  setPicked(byId('pickList').querySelectorAll('input')[index], false)
+  assert.ok(!visible().includes(hidden))
   assert.equal(byId('showPicked').textContent, '已选 199')
-  assert.match(byId('recNotice').textContent, /取消勾选 1 首/)
   assert.deepEqual(scopes, ['listening', 'likes', 'albums'])
   location.hash = '#history'
   events.hashchange()

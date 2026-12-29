@@ -290,7 +290,6 @@ function rank({
   const e = Number.isFinite(Number(exploration))
     ? Math.max(0, Math.min(100, Number(exploration))) / 100 : 0.5
   const eligible = []
-  const allowed = new Set()
   for (const entry of entriesToRank) {
     if (seeds.has(entry.id) || blocked.has(entry.id)) continue
     if (excludeAlbums && originalAlbums.has(entry.album)) continue
@@ -300,9 +299,6 @@ function rank({
     const known = candidate.fromOriginal || entry.artists.some(a => originalArtists.has(a))
     const newArtist = entry.artists.length > 0 && !known && !entry.song.creditsIncomplete
     if (onlyNewArtists && !newArtist) continue
-    // Picks from earlier batches must survive pagination, but not a new
-    // exclusion or a credit conflict uncovered by loading another source.
-    allowed.add(entry.id)
     if (seen.has(entry.id) || entry.versions.some(k => seenVersions.has(k))) continue
     const score = baseline ? reciprocalRanks(candidate) : personalized(candidate, known, newArtist, e)
     eligible.push({ ...entry, score, newArtist, candidate })
@@ -332,7 +328,7 @@ function rank({
       take(entry)
     }
   }
-  return { songs, candidateIds: eligible.map(entry => entry.id), allowed }
+  return { songs, candidateIds: eligible.map(entry => entry.id) }
 }
 
 export function rankBatch(options) {
