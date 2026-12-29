@@ -167,6 +167,7 @@ function updatePreview() {
   $('pickSummary').hidden = !custom
   $('pickSummary').textContent = !custom ? '' : !picking
     ? mode === 'discover' ? '请选择一张歌单作为推荐依据。' : '请选择要扩展的歌单。'
+    : mode === 'discover' && !selection ? '先设置筛选条件，开始推荐后再挑选歌曲。'
     : !count ? '请勾选想加入新歌单的歌曲。'
     : mode === 'discover' ? '已选 ' + count + ' 首推荐' +
       (selection.includeOriginals ? '，另保留 ' + selection.data.originals.length + ' 首原曲' : '，不含原曲')
@@ -217,7 +218,7 @@ function switchMode(next) {
   for (const button of $('modes').children)
     button.setAttribute('aria-pressed', button.dataset.mode === mode)
   $('modeHint').textContent = mode === 'discover'
-    ? '从相似歌曲和关联歌手中发现新歌，默认跳过原专辑。'
+    ? '选好歌单和筛选条件，再点「开始智能推荐」。默认跳过原专辑。'
     : mode === 'custom'
     ? '选择歌单后自动展开曲目，只加入勾选的歌曲。'
     : '保留原曲，自动补全专辑并去重。'
