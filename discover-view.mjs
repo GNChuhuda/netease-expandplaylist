@@ -6,11 +6,12 @@ import { $, api, closeDialog, cover, dialog, empty, escape, prefetchCatalog, toa
 
 const percent = n => (n * 100).toFixed(1) + '%'
 const labels = { heard: '听过的歌', artists: '听过的歌手', likes: '红心歌曲', albums: '收藏专辑' }
+const switches = ['excludeAlbums', 'onlyNewArtists', 'balanced']
 
 function readPreferences() {
   return {
     exploration: Number($('exploration').value), limit: Number($('recLimit').value),
-    excludeAlbums: $('excludeAlbums').checked, onlyNewArtists: $('onlyNewArtists').checked,
+    ...Object.fromEntries(switches.map(key => [key, $(key).checked])),
   }
 }
 
@@ -74,7 +75,7 @@ function offerEvaluation(state, source, expired) {
   }
   dialog('评估推荐', `
     <p>按专辑暂时留出 ${heldOut.length} 首歌，用其余有专辑信息的曲目重新查询候选，看看能找回多少首。</p>
-    <p>比较均衡模式和简单排序的前 30 首结果。评估不使用账号过滤或勾选结果，会另行查询公开曲目信息，不会改动歌单或上传评分。</p>`,
+    <p>比较默认推荐和简单排序的前 30 首结果。评估不启用均衡发现，也不使用账号过滤或勾选结果。会另行查询公开曲目信息，不会改动歌单或上传评分。</p>`,
     [['取消'], ['开始评估', start, 'primary']])
 }
 
@@ -111,7 +112,9 @@ export async function openDiscovery(options) {
       <div class="rec-checks">
         <label><input type="checkbox" id="excludeAlbums" />跳过原专辑</label>
         <label><input type="checkbox" id="onlyNewArtists" />只看原歌单外的歌手</label>
+        <label><input type="checkbox" id="balanced" aria-describedby="balanceHint" />均衡发现</label>
       </div>
+      <p class="rec-note" id="balanceHint">均衡发现尽量兼顾新老歌和不同热度，曲风参考原曲与公开歌单标签。</p>
       <p class="rec-note" id="recPolicy">${saved ? '将接着上次的进度推荐，请重新选择账号过滤条件。' : '先筛选候选歌曲，再按你的偏好排序。开始后也可以调整条件。'}</p>
       <div id="prefetchBox" hidden>
         <div class="rec-line">
@@ -153,10 +156,10 @@ export async function openDiscovery(options) {
   const status = $('recCoverage')
   range.value = defaults.exploration
   limit.value = String(defaults.limit)
-  for (const key of ['onlyNewArtists', 'excludeAlbums']) $(key).checked = defaults[key]
+  for (const key of switches) $(key).checked = !!defaults[key]
   for (const control of controls) control.checked = false
   function mood() {
-    const label = range.value < 35 ? '熟悉' : range.value > 65 ? '探索' : '均衡'
+    const label = range.value < 35 ? '熟悉' : range.value > 65 ? '探索' : '适中'
     $('recMood').textContent = label + ' · ' + range.value
     range.setAttribute('aria-valuetext', $('recMood').textContent)
   }
@@ -170,7 +173,7 @@ export async function openDiscovery(options) {
   function busy(value) {
     start.hidden = start.disabled = value
     loading.hidden = !value
-    for (const control of [...controls, range, limit, $('excludeAlbums'), $('onlyNewArtists')])
+    for (const control of [...controls, range, limit, ...switches.map($)])
       control.disabled = value
   }
   start.onclick = async () => {
@@ -280,6 +283,11 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
       <progress id="scanProgress" hidden aria-label="原曲查询进度"></progress>
       <span id="recNotice" role="status"></span>
     </div>
+    <details id="balanceStats" hidden>
+      <summary><strong>均衡发现</strong><span id="balanceYears"></span><span id="balanceHeat"></span></summary>
+      <p class="rec-note">老歌的发行年份距今至少 10 年，新歌在今年或前两个自然年发行。网易云热度 90–100 算热门，1–50 算低热度。低热度不一定是小众歌曲。</p>
+      <p class="rec-note">实际比例随候选而变。年代和热度分开统计，同一首歌可同时计入两项。中间档或资料不详的项目不计入对应数量。<span id="balanceMissing"></span></p>
+    </details>
     <ul id="pickList" class="rec-list"></ul>
     <p class="rec-foot" id="recFoot"></p>`)
   const summary = $('pickSummary')
@@ -439,10 +447,29 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     $('recTotal').textContent = '已选 ' + state.size + ' 首'
     changed()
   }
+  function showBalance(counts) {
+    $('balanceStats').hidden = !counts?.total
+    if (!counts?.total) return
+    const { total, old, recent, hot, low, unknownYear, unknownHeat } = counts
+    $('balanceYears').textContent = unknownYear === total ? '发行年未知' : '老歌 ' + old + ' · 新歌 ' + recent
+    $('balanceHeat').textContent = unknownHeat === total ? '热度未知' : '热门 ' + hot + ' · 低热度 ' + low
+    $('balanceMissing').textContent = unknownYear || unknownHeat
+      ? '本批发行年未知 ' + unknownYear + ' 首，热度未知 ' + unknownHeat + ' 首。' : ''
+  }
+  function reason(song, balanced) {
+    const parts = []
+    if (balanced && song.releaseYear) parts.push(song.releaseYear + ' 年')
+    if (balanced && song.popularity > 0) parts.push('热度 ' + song.popularity)
+    parts.push(song.reason)
+    return escape(parts.join(' · '))
+  }
   function render() {
     const rows = shown()
     if (!selectedOnly) state.markDisplayed()
     updateCoverage()
+    // Use the batch being viewed, even while preparing different settings.
+    const balance = selectedOnly ? null : state.balanceSummary
+    showBalance(balance)
     $('showBatch').setAttribute('aria-pressed', !selectedOnly)
     $('showPicked').setAttribute('aria-pressed', selectedOnly)
     syncNavigation()
@@ -454,7 +481,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
         <span class="caption">
           <strong>${escape(song.name)}</strong>
           <span class="muted">${escape(song.artist || '未知歌手')} · ${escape(song.album || '未知专辑')}</span>
-          <span class="rec-reason">${escape(song.reason)}</span>
+          <span class="rec-reason">${reason(song, balance)}</span>
         </span>
         ${song.newArtist ? '<span class="badge">歌单外歌手</span>' : ''}
       </label>${selectedOnly ? '' : '<button class="subtle rec-hide" data-hide="' + index +
@@ -505,7 +532,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   function lockControls() {
     const busy = state.filtering || !!refill
     syncNavigation()
-    for (const control of [...controls, range, limit, $('excludeAlbums'), $('onlyNewArtists'),
+    for (const control of [...controls, range, limit, ...switches.map($),
       $('firstBatch'), $('clearManual'), $('evaluate'), $('showPicked'), $('showBatch')]) control.disabled = busy
     $('stopBatch').hidden = !refill
     for (const button of list.querySelectorAll('[data-hide]')) button.disabled = busy
@@ -688,7 +715,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     }
   }
   $('firstBatch').onclick = firstBatch
-  for (const control of [range, limit, $('onlyNewArtists'), $('excludeAlbums')])
+  for (const control of [range, limit, ...switches.map($)])
     control.onchange = queueSettings
   showPolicy()
   render()

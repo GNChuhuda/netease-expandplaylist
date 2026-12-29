@@ -1,3 +1,5 @@
+import { mixBalanced } from './balance.mjs'
+
 // All identities, scores and explanations are computed locally from this
 // playlist and the supplied lists. No random sampling or listening history.
 function id(value) {
@@ -155,9 +157,9 @@ export function isExcluded(song, exclusions) {
   return exclusionTest(exclusions)?.(song) ?? false
 }
 
-function collect(originals, evidence, excluded) {
+function collect(originals, evidence, excluded, balanced) {
   const candidates = new Map()
-  for (const { kind, seedId, sourceId, songs, offset = 0 } of evidence) {
+  for (const { kind, seedId, sourceId, songs, offset = 0, styleTags } of evidence) {
     const seed = originals.get(id(seedId))
     const source = id(sourceId)
     if (!seed || !source || !strengths.has(kind) || !Array.isArray(songs)) continue
@@ -168,6 +170,14 @@ function collect(originals, evidence, excluded) {
       if (!key) continue
       if (!candidates.has(key)) candidates.set(key, { seeds: new Set(), ranks: new Map() })
       const candidate = candidates.get(key)
+      // A second source can fill in missing catalogue metadata, but must
+      // never replace the primary identity or relax an account exclusion.
+      if (balanced && song.releaseYear) candidate.year ??= song.releaseYear
+      if (balanced && song.popularity > 0) candidate.heat ??= song.popularity
+      if (balanced && kind === 'related' && Array.isArray(styleTags)) {
+        candidate.styles ??= new Set()
+        for (const tag of styleTags) candidate.styles.add(tag)
+      }
       // A second list may reveal a blocked co-artist missing from the first.
       if (excluded?.(song)) candidate.excluded = true
       candidate.seeds.add(id(seedId))
@@ -263,11 +273,12 @@ function mixSeeds(eligible, exposure, maximum, take) {
 }
 
 function rank({
-  originals = [], evidence = [], unavailableIds = [], exploration = 50,
+  originals = [], evidence = [], unavailableIds = [], exploration = 50, balanced = false,
   onlyNewArtists = false, excludeAlbums = true, limit = 30, seenIds = [], exclusions, seedExposure,
 }, baseline) {
   const seeds = uniqueSongs(originals)
-  const pool = collect(seeds, evidence, exclusionTest(exclusions, originals, evidence))
+  const useBalance = balanced && !baseline
+  const pool = collect(seeds, evidence, exclusionTest(exclusions, originals, evidence), useBalance)
   const blocked = new Set(Array.from(unavailableIds, id))
   const seen = new Set(Array.from(seenIds, id))
   const entries = catalog([...seeds.values(), ...Array.from(pool.values(), c => c.best.song)])
@@ -301,6 +312,12 @@ function rank({
     if (onlyNewArtists && !newArtist) continue
     if (seen.has(entry.id) || entry.versions.some(k => seenVersions.has(k))) continue
     const score = baseline ? reciprocalRanks(candidate) : personalized(candidate, known, newArtist, e)
+    if (useBalance) {
+      const song = entry.song
+      entry.song = { ...song }
+      if (!song.releaseYear && candidate.year) entry.song.releaseYear = candidate.year
+      if (!song.popularity && candidate.heat) entry.song.popularity = candidate.heat
+    }
     eligible.push({ ...entry, score, newArtist, candidate })
   }
   eligible.sort(byScore)
@@ -309,19 +326,22 @@ function rank({
   const albums = new Map()
   const songs = []
   const maximum = size(limit)
-  function take(entry) {
-    if (songs.length >= maximum) return false
-    const { song, artists, album, newArtist, score, candidate } = entry
+  function canTake({ artists, album, versions: editions }) {
     if (artists.some(a => count(singers, a) >= 3)) return false
     if (album && count(albums, album) >= 2) return false
-    if (entry.versions.some(k => versions.has(k))) return false
+    return !editions.some(k => versions.has(k))
+  }
+  function take(entry) {
+    if (songs.length >= maximum || !canTake(entry)) return false
+    const { song, artists, album, newArtist, score, candidate } = entry
     artists.forEach(a => increment(singers, a))
     if (album) increment(albums, album)
     entry.versions.forEach(k => versions.add(k))
     songs.push({ ...song, score, reason: reason(candidate), seedId: primarySeed(entry), newArtist })
     return true
   }
-  if (!baseline && seedExposure) mixSeeds(eligible, seedExposure, maximum, take)
+  if (useBalance) mixBalanced(eligible, maximum, seedExposure, canTake, take)
+  else if (!baseline && seedExposure) mixSeeds(eligible, seedExposure, maximum, take)
   else {
     for (const entry of eligible) {
       if (songs.length >= maximum) break
