@@ -372,11 +372,15 @@ export async function openDiscovery(options) {
     signal.removeEventListener('abort', cancel)
     $('discoverySetup').remove()
     showRecommendations(options, filters, ratios, draft)
+    if (draft && !options.resume) options.edited?.()
     $('recBulk').scrollIntoView({ block: 'nearest' })
   }
+  // Only a click on the signed-in browser's "continue" button can request
+  // this path. A portable file never triggers a recommendation by itself.
+  if (options.resume && draft) return start.onclick()
 }
 
-function showRecommendations({ cache, signal, expired, source, changed }, filters, ratios, draft) {
+function showRecommendations({ cache, signal, expired, source, changed, edited, resume }, filters, ratios, draft) {
   const state = cache.discovery
   const { data, options: prefs, picked } = state
   const warnings = []
@@ -384,7 +388,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     const missing = draft.selectedCount - state.size
     warnings.push('已恢复 ' + state.size + ' 首勾选。' +
       (missing ? '另有 ' + missing + ' 首已在原歌单里或不可用。' : '') +
-      '旧批次显示保存时的信息，点「本批推荐」可继续挑选。')
+      '旧批次显示保存时的信息。' + (resume ? '账号过滤和手动排除已重置。' : '点「本批推荐」可继续挑选。'))
   }
   if (data.unavailableCount) warnings.push(data.unavailableCount + ' 首原曲详情缺失，已跳过。')
   if (data.failed) warnings.push('部分来源暂不可用，已用其余来源推荐。')
@@ -450,10 +454,10 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   signal.addEventListener('abort', () => include.remove(), { once: true })
   const toggle = include.querySelector('input')
   toggle.checked = state.includeOriginals
-  toggle.onchange = () => { state.includeOriginals = toggle.checked; changed() }
+  toggle.onchange = () => { state.includeOriginals = toggle.checked; changed(); edited?.() }
   $('evaluate').onclick = () => offerEvaluation(state, source, expired)
   $('evaluate').hidden = !!source.fusion
-  let selectedOnly = !!draft && state.size > 0
+  let selectedOnly = !!draft && state.size > 0 && (!resume || draft.selectedOnly)
   let refill
   let background
   let startTimer
@@ -620,6 +624,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     return escape(parts.join(' · '))
   }
   function render() {
+    cache.selectedOnly = selectedOnly
     const rows = shown()
     if (!selectedOnly) state.markDisplayed()
     updateCoverage()
@@ -660,6 +665,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
   }
   function queueSettings() {
     state.queueSettings(readPreferences(ratios), filters.exclusions())
+    edited?.()
     showPolicy()
     notice.textContent = ''
     syncNavigation()
@@ -671,6 +677,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     notice.textContent = ''
     showPolicy()
     render()
+    edited?.()
     $('recBulk').scrollIntoView({ block: 'start' })
   }
   function firstBatch() {
@@ -679,6 +686,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     showPolicy()
     notice.textContent = '已重排首批，保留所有勾选。'
     render()
+    edited?.()
     schedulePreparation()
   }
   const hiddenSongs = new Set()
@@ -802,13 +810,15 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
     state.toggle(song, e.target.checked)
     if (selectedOnly) render()
     else update()
+    edited?.()
   }
   all.onchange = () => {
     for (const song of shown()) state.toggle(song, all.checked)
     render()
+    edited?.()
   }
-  $('showBatch').onclick = () => { selectedOnly = false; notice.textContent = ''; render() }
-  $('showPicked').onclick = () => { selectedOnly = true; notice.textContent = ''; render() }
+  $('showBatch').onclick = () => { selectedOnly = false; notice.textContent = ''; render(); edited?.() }
+  $('showPicked').onclick = () => { selectedOnly = true; notice.textContent = ''; render(); edited?.() }
   $('stopBatch').onclick = () => refill?.abort()
   $('prevBatch').onclick = () => revisit(state.number - 1)
   batchJump.onchange = () => {
@@ -849,6 +859,7 @@ function showRecommendations({ cache, signal, expired, source, changed }, filter
       if (changed) {
         showPolicy()
         render()
+        edited?.()
         $('recBulk').scrollIntoView({ block: 'start' })
       }
     } catch (error) {

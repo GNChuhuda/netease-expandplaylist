@@ -24,6 +24,7 @@ import { openPicker } from './picker.mjs'
 import { ALBUM_TYPES } from './expand.mjs'
 import { createFusionView } from './fusion-view.mjs'
 import { serializeDraft, readDraft } from './drafts.mjs'
+import { bindAutoSave } from './auto-save.mjs'
 import { importResume, resumeRecord, saveResume } from './transfer-view.mjs'
 
 document
@@ -46,6 +47,14 @@ let sessionEnd = 0
 let mode = 'full'
 let pickerRequest
 let chosen = false
+const autoSave = bindAutoSave({
+  current: () => ({
+    mode, source: selected, cache: previewCache, name: $('name').value,
+    selection: activeSelection(), visible: !$('picker').hidden && (mode === 'custom' || recommending()),
+    library: loading || loadError ? null : playlists,
+  }),
+  restore: draft => applyDraft(draft, true),
+})
 const fusion = createFusionView(item => {
   const oldName = $('name').value
   const keep = oldName && oldName !== suggestedName(selected)
@@ -198,6 +207,7 @@ function activeSelection() {
   return recommending() ? previewCache?.discovery : previewCache?.selection
 }
 function updatePreview() {
+  autoSave.render()
   $('saveDraft').hidden = mode === 'report' || mode === 'full' || $('picker').hidden || !activeSelection()?.size
   $('importDraft').disabled = $('importResume').disabled = loading
   if (mode === 'report') {
@@ -244,7 +254,7 @@ function showLibrary(scroll = false) {
   updatePreview()
   if (scroll) $('modeBar').scrollIntoView({ block: 'start' })
 }
-function showPicker(scroll = true) {
+function showPicker(scroll = true, resume = false) {
   if (!selected || loading || !user) return
   pickerRequest?.abort()
   pickerRequest = new AbortController()
@@ -260,6 +270,10 @@ function showPicker(scroll = true) {
     signal: pickerRequest.signal,
     change: () => showLibrary(true),
     changed: updatePreview,
+    resume,
+    edited: () => {
+      if (!options.signal.aborted && options.cache === previewCache) autoSave.edited()
+    },
   }
   if (mode === 'report') {
     $('picker').textContent = '正在打开歌单分析…'
@@ -339,7 +353,7 @@ $('modes').onclick = (event) => {
 }
 
 $('search').oninput = renderPlaylists
-$('name').oninput = countName
+$('name').oninput = () => { countName(); autoSave.edited() }
 $('filters').onclick = (e) => {
   if (!e.target.dataset.filter) return
   filter = e.target.dataset.filter
@@ -373,7 +387,7 @@ async function loadLibrary() {
   $('refresh').disabled = true
   renderPlaylists()
   try {
-    const response = await api('playlists', {}, controller.signal)
+    const [response] = await Promise.all([api('playlists', {}, controller.signal), autoSave.ready])
     if (controller.signal.aborted) return
     playlists = response.playlists
   } catch (error) {
@@ -393,7 +407,7 @@ async function loadLibrary() {
   resetSearch()
 }
 
-function setAccount(account) {
+function setAccount(account, draftKey) {
   request?.abort()
   discardDialog()
   clearTimeout(idleTimer)
@@ -406,6 +420,7 @@ function setAccount(account) {
   $('toast').hidden = true
   user = account
   setApiAccount(user)
+  autoSave.signIn(user, draftKey)
   $('profile').hidden = !user
   $('refresh').hidden = !user
   $('profile').innerHTML = user
@@ -606,7 +621,7 @@ async function login(allowRetry = true, avoid) {
       }
       if (status.code === 803 && status.user) {
         resetQr('', 'qr')
-        setAccount(status.user)
+        setAccount(status.user, status.draftKey)
         toast('已登录网易云音乐')
         return
       }
@@ -625,6 +640,7 @@ $('profile').onclick = () =>
     `<p>已登录网易云音乐账号 <b>${escape(
       user.name,
     )}</b>。退出拾音会清空当前页面的歌单和扩展记录，已创建的歌单会保留在网易云音乐中。</p>
+    <p>退出后本机加密草稿会保留。共用设备请先在选歌区关闭「自动保存」并清除草稿。</p>
     <p class="muted">如需撤销网易云端的登录，请在网易云音乐 App 中检查登录设备。</p>`,
     [['取消'], ['退出登录', () => logout('已退出拾音'), 'primary']],
   )
@@ -651,7 +667,7 @@ $('settingsForm').onsubmit = (event) => {
 
 $('help').onclick = () => $('userGuide').showModal()
 
-// Save on explicit request only. Never persist a session or account filters.
+// A portable plaintext backup still requires an explicit download.
 $('saveDraft').onclick = () => {
   const owner = user, state = previewCache, controller = pickerRequest
   if (!owner || !activeSelection()?.size || !controller) return
@@ -670,6 +686,21 @@ $('saveDraft').onclick = () => {
         if (valid() && !signal.aborted) dialog('无法保存草稿', '<p>' + escape(error.message) + '</p>', [['知道了']])
       }
     }, 'primary']])
+}
+
+function applyDraft(draft, resume = false) {
+  chosen = false
+  switchMode(draft.mode)
+  for (const input of albumTypes.querySelectorAll('input')) input.checked = draft.albumTypes.includes(input.value)
+  if (draft.mode === 'fusion') fusion.restore(draft.sources, draft.operation, draft.weights)
+  else select(draft.sources[0])
+  previewCache.draft = draft
+  for (const button of document.querySelectorAll('input[name="privacy"]')) button.checked = button.value === '10'
+  $('name').value = draft.name || suggestedName(selected)
+  countName()
+  resetSearch()
+  chosen = true
+  showPicker(true, resume)
 }
 
 async function restoreDraft(file) {
@@ -692,18 +723,7 @@ async function restoreDraft(file) {
     [['取消'], ['恢复草稿', () => {
       if (confirm.aborted || user !== owner || playlists !== library) return
       closeDialog()
-      chosen = false
-      switchMode(draft.mode)
-      for (const input of albumTypes.querySelectorAll('input')) input.checked = draft.albumTypes.includes(input.value)
-      if (draft.mode === 'fusion') fusion.restore(draft.sources, draft.operation, draft.weights)
-      else select(draft.sources[0])
-      previewCache.draft = draft
-      for (const button of document.querySelectorAll('input[name="privacy"]')) button.checked = button.value === '10'
-      $('name').value = draft.name || suggestedName(selected)
-      countName()
-      resetSearch()
-      chosen = true
-      showPicker()
+      applyDraft(draft)
     }, 'primary']])
 }
 for (const [button, field] of [['importDraft','draftFile'], ['importResume','resumeFile']]) {
