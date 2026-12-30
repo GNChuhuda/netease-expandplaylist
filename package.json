@@ -25,6 +25,7 @@
     "tough-cookie": "^6.0.0"
   },
   "devDependencies": {
+    "fake-indexeddb": "6.2.4",
     "linkedom": "0.18.12",
     "marked": "16.4.2",
     "wrangler": "4.177.0"

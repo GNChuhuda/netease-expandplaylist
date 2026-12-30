@@ -82,6 +82,7 @@ export async function serializeDraft({ user, mode, source, cache, name = '' }) {
   const selection = custom ? cache?.selection : cache?.discovery
   if (!selection?.size) throw new Error('请先勾选歌曲，再保存草稿。')
   const fusion = source?.fusion
+  const view = cache.pickerView
   check((!fusion && (custom || mode === 'discover')) ||
     (mode === 'fusion' && ['mix', 'weighted'].includes(fusion?.operation)))
   const draft = {
@@ -91,8 +92,10 @@ export async function serializeDraft({ user, mode, source, cache, name = '' }) {
     ...(custom ? {
       selectedIds: selection.list('selected').map(s => Number(s.id)),
       albumTypes: [...(cache.albumTypes || [])],
-      view: cache.pickerView?.view === 'albums' ? 'albums' : 'songs',
-    } : snapshot(selection)),
+      view: view?.view === 'albums' ? 'albums' : 'songs',
+      kind: view?.kind || 'all',
+      page: view?.query ? 0 : view?.pages?.[view?.view] || 0,
+    } : { ...snapshot(selection), selectedOnly: !!cache.selectedOnly }),
   }
   // Capture visible state before yielding. The caller checks that the same
   // signed-in view is still open before downloading the file.
@@ -156,11 +159,12 @@ export async function readDraft({ file, user, playlists }) {
     draft.weights = weights
   } else check(sources.length === 1)
   if (mode === 'custom') {
-    const { albumTypes, view } = value
+    const { albumTypes, view, kind = 'all', page = 0 } = value
     check(Array.isArray(albumTypes) && new Set(albumTypes).size === albumTypes.length &&
       albumTypes.every(k => typeof k === 'string' && Object.hasOwn(ALBUM_TYPES, k)) &&
-      ['albums', 'songs'].includes(view))
-    return { ...draft, albumTypes, view }
+      ['albums', 'songs'].includes(view) && ['all', 'original', 'added', 'selected'].includes(kind) &&
+      Number.isSafeInteger(page) && page >= 0)
+    return { ...draft, albumTypes, view, kind, page }
   }
-  return { ...draft, ...restoreRecommendations(value, selectedIds) }
+  return { ...draft, ...restoreRecommendations(value, selectedIds), selectedOnly: value.selectedOnly === true }
 }

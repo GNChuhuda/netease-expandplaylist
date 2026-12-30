@@ -15,6 +15,7 @@ const online = [
   'filter-state.mjs', 'balance.mjs', 'star-note.woff2', 'star-note-OFL.txt',
   'profiles.mjs', 'fusion.mjs', 'fusion-view.mjs',
   'report.mjs', 'report.css', 'drafts.mjs', 'resume.mjs', 'transfer-view.mjs', 'workflow.css',
+  'auto-draft.mjs', 'auto-save.mjs',
 ]
 const offline = [
   ...shared, 'covers.png', 'demo.mjs', 'example.library.json', 'icons.mjs',

@@ -27,8 +27,8 @@ export function newTabId() {
   throw new Error('浏览器不支持安全随机数，请使用新版浏览器打开此页。')
 }
 
-// Only the encrypted envelope is returned by the Worker. Keep it and the
-// matching random tab identifier in this module, never in browser storage.
+// Keep the session envelope and matching tab identifier in memory only.
+// The separate draft key returned on login is never sent back with requests.
 let accountId
 let tab
 let envelope = ''

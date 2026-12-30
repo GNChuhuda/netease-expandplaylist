@@ -87,6 +87,7 @@
               <p>
                 听歌、红心和收藏专辑记录仅在主动开启对应过滤时查询。会话闲置 15 分钟后过期，最长 2 小时。点击头像退出拾音，不会撤销网易云端的登录。
               </p>
+              <p>勾选后，最近一份草稿默认在此浏览器加密保存 30 天，退出后保留。共用设备请在选歌前关闭「自动保存」。</p>
             </div>
             <p class="offline-link">不想扫码？<a href="./offline/">使用离线版</a></p>
           </div>
@@ -118,6 +119,14 @@
           <p id="modeHint">保留原曲，按下方设置补全专辑并去重。</p>
         </div>
         <div class="file-tools" id="fileTools">
+          <div class="auto-draft" id="autoPanel" hidden>
+            <label><input type="checkbox" id="autoSave" autocomplete="off" aria-describedby="autoStatus">自动保存</label>
+            <span role="status" id="autoStatus"></span>
+            <div>
+              <button id="continueDraft" class="primary" hidden><i data-icon="restore"></i>继续选歌</button>
+              <button id="clearDraft" class="subtle" hidden>清除草稿</button>
+            </div>
+          </div>
           <button id="importDraft" class="subtle"><i data-icon="restore"></i>导入选歌草稿</button>
           <button id="importResume" class="subtle"><i data-icon="history"></i>导入续写文件</button>
           <input type="file" id="draftFile" accept=".json,application/json" hidden>

@@ -20,7 +20,7 @@ export function skippedAlbumsNote({ skippedAlbums }, back) {
 // All requests here are read-only. Only a snapshot of the checked songs
 // can be handed to the existing confirmation and publication flow.
 export async function openPicker(options) {
-  const { source, signal, cache, expired, change, changed } = options
+  const { source, signal, cache, expired, change, changed, edited } = options
   const root = $('picker')
   root.innerHTML = `
     <div class="pick-heading">
@@ -69,6 +69,7 @@ export async function openPicker(options) {
   const result = cache.result
   const notes = []
   const draft = cache.draft
+  const reselecting = !!cache.previousPicks
   if (!cache.selection) {
     cache.selection = createSelection(result, draft?.selectedIds)
     if (draft) {
@@ -126,7 +127,8 @@ export async function openPicker(options) {
   const query = $('pickQuery')
   const all = $('pickAll')
   const state = cache.pickerView ??= {
-    kind: 'all', query: '', view: draft?.view || 'songs', pages: { songs: 0, albums: 0 }, expanded: new Set(),
+    kind: draft?.kind || 'all', query: '', view: draft?.view || 'songs',
+    pages: { songs: 0, albums: 0, ...(draft ? { [draft.view]: draft.page || 0 } : {}) }, expanded: new Set(),
   }
   query.value = state.query
   let matches = [], groups = []
@@ -237,6 +239,7 @@ export async function openPicker(options) {
   function move(delta) {
     state.pages[state.view] += delta
     render()
+    edited?.()
     $('pickBody').scrollIntoView({ block: 'start' })
     list.querySelector('input')?.focus({ preventScroll: true })
   }
@@ -274,26 +277,33 @@ export async function openPicker(options) {
       if (row) updateGroup(row)
       update()
     }
+    edited?.()
   }
   all.onchange = () => {
     selection.setMany(matches, all.checked)
     render()
+    edited?.()
   }
   $('pickClear').onclick = () => {
     selection.setMany(selection.list('selected'), false)
     render()
+    edited?.()
   }
   $('pickTabs').onclick = (event) => {
-    if (event.target.dataset.kind) filter(event.target.dataset.kind)
+    if (!event.target.dataset.kind) return
+    filter(event.target.dataset.kind)
+    edited?.()
   }
   $('pickView').onclick = event => {
     const next = event.target.closest('[data-view]')?.dataset.view
     if (!next || next === state.view) return
     state.view = next
     render()
+    edited?.()
   }
   query.oninput = () => filter(state.kind)
   $('pickPrev').onclick = () => move(-1)
   $('pickNext').onclick = () => move(1)
   render()
+  if (reselecting || (draft && !options.resume)) edited?.()
 }

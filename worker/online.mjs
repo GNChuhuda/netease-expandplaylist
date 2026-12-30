@@ -26,6 +26,27 @@ function answer(data, status = 200, envelope) {
   return new Response(JSON.stringify(data), { status, headers })
 }
 
+// Only call with a verified NetEase profile or a still-valid sealed session.
+// Both QR routes serve the same frontend. Its local drafts must survive a new
+// tab, a different route, and rotation of the independent session secret.
+async function signedInProfile(user, env) {
+  const secret = env.DRAFT_KEY
+  if (typeof secret !== 'string' || !/^[0-9a-f]{64}$/i.test(secret) ||
+      secret.toLowerCase() === env.SESSION_KEY.toLowerCase() || !validId(user.id))
+    return { user }
+  const key = await crypto.subtle.importKey(
+    'raw',
+    Uint8Array.from(secret.match(/../g), s => parseInt(s, 16)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const context = JSON.stringify(['shiyin-local-draft-v1', pagesOrigin, Number(user.id)])
+  const bytes = await crypto.subtle.sign('HMAC', key, encoder.encode(context))
+  const draftKey = Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('')
+  return { user, draftKey }
+}
+
 async function sessionTools(secret, tab, origin) {
   check(
     typeof secret === 'string' && /^[0-9a-f]{64}$/i.test(secret),
@@ -361,8 +382,8 @@ export async function handleApi(req, env, api) {
     const tools = await sessionTools(env.SESSION_KEY, tab, url.origin)
     const state = await tools.read(h.get('x-studio-session'))
     if (method === 'session')
-      return state?.user
-        ? await tools.reply({ user: state.user }, state)
+      return state?.user && state.cookie?.MUSIC_U
+        ? await tools.reply(await signedInProfile(state.user, env), state)
         : answer({ user: null }, 200, state?.key ? undefined : 'clear')
     if (method === 'qr') {
       const cookie = {
@@ -403,7 +424,7 @@ export async function handleApi(req, env, api) {
         avatar: cover(profile.avatarUrl),
       }
       return await tools.reply(
-        { code, user },
+        { code, ...await signedInProfile(user, env) },
         { user, cookie, end: Date.now() + 7200000 },
       )
     }

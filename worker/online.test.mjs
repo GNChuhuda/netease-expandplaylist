@@ -291,6 +291,63 @@ test('过期二维码及缺少上游登录凭证的扫码结果都不能建立�
   await b.deny('playlists')
 })
 
+test('本机草稿密钥仅随已认证的扫码与会话响应下发，未扫码、跨标签页、过期或退出均不返回', async t => {
+  const b = browser()
+  b.env.DRAFT_KEY = randomBytes(32).toString('hex')
+  const impersonate = { 'X-Studio-User': '43' }
+  assert.deepEqual(await b.post('session', { id: 43 }, impersonate), { user: null })
+  assert.deepEqual(await b.post('qr'), { image })
+  const approve = b.api.login_qr_check
+  for (const code of [801, 802]) {
+    b.api.login_qr_check = () => ok({ code })
+    assert.deepEqual(await b.post('check'), { code })
+    assert.deepEqual(await b.post('session'), { user: null })
+  }
+  b.api.login_qr_check = approve
+  const login = await b.post('check', { id: 43 }, impersonate)
+  assert.match(login.draftKey, /^[0-9a-f]{64}$/)
+  assert.notEqual(login.draftKey, b.env.DRAFT_KEY)
+  assert.notEqual(login.draftKey, b.env.SESSION_KEY)
+  assert.deepEqual(login, { code: 803, user, draftKey: login.draftKey })
+  assert.deepEqual(await b.post('session'), { user, draftKey: login.draftKey })
+  assert.equal('draftKey' in await b.post('playlists'), false)
+  const other = browser(b.env)
+  const replay = { 'X-Studio-Session': b.token() }
+  assert.deepEqual(await other.post('session', {}, replay), { user: null })
+  assert.deepEqual(await b.post('logout'), {})
+  assert.deepEqual(await b.post('session'), { user: null })
+  const later = Date.now() + 901000
+  t.mock.method(Date, 'now', () => later)
+  assert.deepEqual(await b.post('session', {}, replay), { user: null })
+})
+
+test('草稿密钥按网易云账号隔离，同账号跨线路、换标签、换会话密钥均可恢复', async () => {
+  const env = { SESSION_KEY: randomBytes(32).toString('hex'), DRAFT_KEY: randomBytes(32).toString('hex') }
+  async function key(profile = user, settings = env, endpoint = server) {
+    const b = browser(settings, profile, endpoint)
+    await b.post('qr')
+    const result = await b.post('check')
+    assert.equal(result.code, 803)
+    assert.match(result.draftKey, /^[0-9a-f]{64}$/)
+    assert.equal((await b.post('session')).draftKey, result.draftKey)
+    return result.draftKey
+  }
+  const first = await key()
+  assert.equal(first, await key({ id: '42', name: '改名' }, env, 'https://backup.example'))
+  assert.equal(first, await key(user, { ...env, SESSION_KEY: randomBytes(32).toString('hex') }))
+  assert.notEqual(first, await key({ ...user, id: 43 }))
+  assert.notEqual(first, await key(user, { ...env, DRAFT_KEY: randomBytes(32).toString('hex') }))
+})
+
+test('未配置独立草稿密钥或配置错误时仍可登录，不用会话密钥代替', async () => {
+  const SESSION_KEY = randomBytes(32).toString('hex')
+  for (const DRAFT_KEY of [undefined, 12, 'x'.repeat(64), 'ab', SESSION_KEY.toUpperCase()]) {
+    const b = browser({ SESSION_KEY, DRAFT_KEY })
+    await b.login()
+    assert.deepEqual(await b.post('session'), { user })
+  }
+})
+
 test('密文被改动、旧私测凭证、跨标签页、账号不匹配均不得写入', async () => {
   const b = browser()
   await b.login()
