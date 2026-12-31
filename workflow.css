@@ -27,6 +27,7 @@
   font-size: 14px;
 }
 .auto-draft label, .auto-draft > div { display: flex; align-items: center; gap: 10px; }
+.auto-draft > div { flex-wrap: wrap; }
 .auto-draft label { min-height: 32px; cursor: pointer; font-weight: 600; }
 .auto-draft input {
   appearance: none;
@@ -46,10 +47,37 @@
 .auto-draft input:checked::after { transform: translateX(13px); }
 .auto-draft input:focus-visible { outline: 2px solid var(--active); outline-offset: 3px; }
 .auto-draft input:disabled { opacity: .65; cursor: default; }
-#autoStatus { flex: 1 1 260px; color: var(--soft); font-size: 13px; }
+#autoStatus { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; color: var(--soft); font-size: 13px; }
 #autoStatus.warning { color: #b42d28; }
 #continueDraft { color: white; font-size: 14px; padding: 6px 16px; min-height: 36px; }
 #continueDraft .icon { color: currentColor; }
+#draftList { min-height: 36px; color: var(--ink); padding: 6px 13px; gap: 7px; }
+#draftCount, .draft-mode {
+  display: inline-block; color: #ac302a; background: var(--light-red);
+  font-size: 13px; line-height: 21px; font-weight: 600; border-radius: 8px; padding: 0 7px;
+}
+#draftCount { border-radius: 12px; min-width: 21px; }
+.draft-catalog { display: grid; gap: 10px; }
+.draft-catalog .search { width: 100%; }
+.draft-catalog > p { font-size: 14px; }
+.draft-entry {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  column-gap: 14px; row-gap: 8px; border: 1px solid var(--line);
+  border-radius: 14px; padding: 15px 16px; font-size: 14px;
+}
+.draft-entry strong { font-size: 16px; display: block; }
+.draft-details { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.draft-entry small { display: block; color: var(--soft); font-size: 13px; }
+.draft-entry [data-remove], .draft-entry [data-resume] { font-size: 14px; min-height: 34px; }
+.draft-entry [data-resume] { padding: 6px 15px; }
+.draft-actions { display: grid; align-items: center; gap: 4px; }
+.draft-entry .draft-issue { color: #ad352d; }
+@media (max-width: 500px) {
+  .draft-entry { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .draft-actions { display: flex; gap: 16px; flex-wrap: wrap; }
+  .auto-draft > div { gap: 6px; }
+  #draftList, #continueDraft { padding-inline: 10px; }
+}
 @media (forced-colors: active) { .auto-draft input { appearance: auto; } }
 .wide-report { grid-column: 1 / -1; min-width: 0; }
 #saveDraft { margin-top: 10px; width: 100%; }
